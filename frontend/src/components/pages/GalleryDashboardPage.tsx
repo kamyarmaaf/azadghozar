@@ -1,4 +1,5 @@
 'use client';
+import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
@@ -43,7 +44,7 @@ const statusMap: Record<string, { label: string; className: string }> = {
   expired: { label: 'منقضی', className: 'bg-red-100 text-red-700 border-red-200' },
 };
 
-export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery' | 'agency' } = {}) {
+export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery' | 'agency' }) {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const currentUser = useAuth((state) => state.currentUser);
   const [galleryVehicles, setGalleryVehicles] = useState<VehicleListing[]>([]);
@@ -154,7 +155,7 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
               <p className="text-sm text-muted-foreground">{currentUser?.businessAccess?.name || currentUser?.businessName || currentUser?.name || 'نمایشگاه آزادگذر'}</p>
             </div>
           </div>
-          <span className="text-xs text-muted-foreground">اعلان‌ها: به‌زودی</span>
+          <NotificationPanel />
         </div>
 
         {registrationNotice && (

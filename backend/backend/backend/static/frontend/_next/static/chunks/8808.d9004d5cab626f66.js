@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[8808],{78808:(e,a,i)=>{i.r(a),i.d(a,{DealershipsPage:()=>n});var s=i(58760),t=i(70357);function n(){return(0,s.jsx)(t.Z,{kind:"agency",detailPage:"dealership-detail",title:"نمایندگی‌های تأییدشده آزادگذر",description:"نمایندگی‌های معتبر دارای اشتراک فعال و اطلاعات تأییدشده"})}}}]);

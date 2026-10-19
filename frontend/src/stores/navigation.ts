@@ -1,106 +1,14 @@
 import { create } from 'zustand';
-import { isRegistrationAccountType } from '@/lib/business-registration';
+import { buildPageUrl, parseLegacyHash, parsePageLocation, type PageId } from '@/lib/routes';
 
-export type PageId =
-  | 'home'
-  | 'buy'
-  | 'sell'
-  | 'post-listing'
-  | 'vehicle-details'
-  | 'comparison'
-  | 'instant-sale'
-  | 'special-sale'
-  | 'favorites'
-  | 'brands'
-  | 'brand-detail'
-  | 'dealerships'
-  | 'dealership-detail'
-  | 'galleries'
-  | 'gallery-detail'
-  | 'services'
-  | 'ownership-transfer'
-  | 'transportation'
-  | 'inspection'
-  | 'consultation'
-  | 'videos'
-  | 'blog'
-  | 'article-detail'
-  | 'video-detail'
-  | 'faq'
-  | 'about'
-  | 'contact'
-  | 'login'
-  | 'register'
-  | 'forgot-password'
-  | 'account-type'
-  | 'buyer-dashboard'
-  | 'seller-dashboard'
-  | 'gallery-dashboard'
-  | 'expert-dashboard'
-  | 'admin-dashboard'
-  | 'tariffs'
-  | 'org-panel'
-  | 'smart-id'
-  | 'terms'
-  | 'privacy';
-
-export const allPageIds: PageId[] = [
-  'home','buy','sell','post-listing','vehicle-details','comparison',
-  'instant-sale','special-sale','favorites','brands','brand-detail','dealerships',
-  'dealership-detail','galleries','gallery-detail','services',
-  'ownership-transfer','transportation','inspection','consultation',
-  'videos','blog','article-detail','video-detail','faq','about','contact','login',
-  'register','forgot-password','account-type','buyer-dashboard','seller-dashboard',
-  'gallery-dashboard','expert-dashboard','admin-dashboard','tariffs','org-panel','smart-id','terms','privacy',
-];
-
-function isValidPageId(hash: string): hash is PageId {
-  return allPageIds.includes(hash as PageId);
-}
-
-/** Extract page ID from hash, stripping query params (e.g. `register?ref=CODE` → `register`) */
-function getHashLocation(): {
-  page: PageId;
-  data: Record<string, unknown> | null;
-} {
-  if (typeof window !== 'undefined') {
-    const raw = window.location.hash.slice(1);
-    const [pageId, query = ''] = raw.split('?');
-    if (pageId && isValidPageId(pageId)) {
-      const params = new URLSearchParams(query);
-      const listingId = params.get('id');
-      const businessSlug = params.get('slug');
-      const contentSlug = params.get('slug');
-      const registrationType = params.get('type');
-      const referralCode = params.get('ref');
-      return {
-        page: pageId,
-        data: listingId
-          ? { vehicleId: listingId }
-          : businessSlug
-            ? ['video-detail', 'article-detail'].includes(pageId)
-              ? { [pageId === 'video-detail' ? 'videoSlug' : 'articleSlug']: contentSlug }
-              : { businessSlug }
-            : pageId === 'register'
-              ? {
-                  ...(isRegistrationAccountType(registrationType)
-                    ? { registrationType }
-                    : {}),
-                  ...(referralCode ? { referralCode } : {}),
-                }
-              : null,
-      };
-    }
-  }
-  return { page: 'home', data: null };
-}
-
-let _isProgrammaticNav = false;
+export { allPageIds, type PageId } from '@/lib/routes';
 
 interface NavigationState {
   currentPage: PageId;
   previousPages: PageId[];
   pageData: Record<string, unknown> | null;
+  isReady: boolean;
+  locationVersion: number;
   navigateTo: (page: PageId, data?: Record<string, unknown>) => void;
   goBack: () => void;
   setCurrentPage: (page: PageId) => void;
@@ -110,87 +18,63 @@ export const useNavigation = create<NavigationState>((set, get) => ({
   currentPage: 'home',
   previousPages: [],
   pageData: null,
+  isReady: false,
+  locationVersion: 0,
 
-  navigateTo: (page, data) => {
-    const { currentPage } = get();
-    _isProgrammaticNav = true;
+  navigateTo: (page, data = {}) => {
+    const url = buildPageUrl(page, data);
+    const parsedUrl = new URL(url, 'http://router.local');
+    const location = parsePageLocation(parsedUrl.pathname, parsedUrl.search);
 
-    if (currentPage !== page) {
-      set({
-        currentPage: page,
-        previousPages: [...get().previousPages, currentPage],
-        pageData: data || null,
-      });
-    } else {
-      set({ pageData: data || null });
+    if (typeof window !== 'undefined') {
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (currentUrl !== url) {
+        const currentIndex = window.history.state?.azadgozarIndex ?? 0;
+        window.history.pushState({ ...window.history.state, azadgozarIndex: currentIndex + 1 }, '', url);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
-    const listingId = data?.vehicleId;
-    const businessSlug = data?.businessSlug;
-    const contentSlug = page === 'video-detail' ? data?.videoSlug : page === 'article-detail' ? data?.articleSlug : null;
-    const registrationType = data?.registrationType;
-    const referralCode = data?.referralCode;
-    window.location.hash = ['vehicle-details', 'sell'].includes(page) && listingId
-      ? `${page}?id=${encodeURIComponent(String(listingId))}`
-      : ['gallery-detail', 'dealership-detail'].includes(page) && businessSlug
-        ? `${page}?slug=${encodeURIComponent(String(businessSlug))}`
-        : ['video-detail', 'article-detail'].includes(page) && contentSlug
-          ? `${page}?slug=${encodeURIComponent(String(contentSlug))}`
-        : page === 'register' && isRegistrationAccountType(registrationType)
-          ? `register?type=${encodeURIComponent(registrationType)}${
-              referralCode ? `&ref=${encodeURIComponent(String(referralCode))}` : ''
-            }`
-        : page;
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-
-    requestAnimationFrame(() => {
-      _isProgrammaticNav = false;
+    set({
+      currentPage: location.page,
+      previousPages: [...get().previousPages, get().currentPage],
+      // Transient UI context stays in memory; route parameters survive refresh.
+      pageData: Object.keys(data).length ? { ...data, ...location.data } : location.data,
+      isReady: true,
     });
   },
 
   goBack: () => {
-    if (window.history.length > 1) {
+    if (typeof window !== 'undefined' && (window.history.state?.azadgozarIndex ?? 0) > 0) {
       window.history.back();
     } else {
-      const { previousPages } = get();
-      if (previousPages.length > 0) {
-        const newPrevious = [...previousPages];
-        const prevPage = newPrevious.pop()!;
-        set({ currentPage: prevPage, previousPages: newPrevious });
-        window.location.hash = prevPage;
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      get().navigateTo('home');
     }
   },
 
-  setCurrentPage: (page) => {
-    const { currentPage } = get();
-    if (currentPage !== page) {
-      set({
-        currentPage: page,
-        previousPages: [...get().previousPages, currentPage],
-      });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  },
+  setCurrentPage: (page) => get().navigateTo(page),
 }));
 
-export function initHashRouter() {
-  const initialLocation = getHashLocation();
-  const store = useNavigation.getState();
-  if (store.currentPage !== initialLocation.page || initialLocation.data) {
-    useNavigation.setState({
-      currentPage: initialLocation.page,
-      pageData: initialLocation.data,
-    });
-  }
+export function initRouter() {
+  const syncLocation = () => {
+    const legacy = parseLegacyHash(window.location.hash);
+    const location = legacy ?? parsePageLocation(window.location.pathname, window.location.search);
+    const state = { ...window.history.state, azadgozarIndex: window.history.state?.azadgozarIndex ?? 0 };
+    // Replace old bookmarks rather than adding an extra Back entry.
+    window.history.replaceState(state, '', legacy
+      ? buildPageUrl(legacy.page, legacy.data ?? {})
+      : `${window.location.pathname}${window.location.search}${window.location.hash}`);
+    useNavigation.setState({ currentPage: location.page, pageData: location.data, isReady: true, locationVersion: useNavigation.getState().locationVersion + 1 });
+  };
 
-  window.addEventListener('hashchange', () => {
-    if (_isProgrammaticNav) return;
-    const location = getHashLocation();
-    useNavigation.setState({
-      pageData: location.data,
-    });
-    useNavigation.getState().setCurrentPage(location.page);
-  });
+  syncLocation();
+  window.addEventListener('popstate', syncLocation);
+  window.addEventListener('hashchange', syncLocation);
+  return () => {
+    window.removeEventListener('popstate', syncLocation);
+    window.removeEventListener('hashchange', syncLocation);
+  };
 }
+
+// Existing integrations importing this name continue to work.
+export const initHashRouter = initRouter;

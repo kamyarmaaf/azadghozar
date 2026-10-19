@@ -1,0 +1,42 @@
+.header { position: sticky; top: 0; z-index: 40; background: #fff; color: #183b56; transition: box-shadow 180ms, background 180ms; }
+.scrolled { background: #ffffffed; backdrop-filter: blur(12px); box-shadow: 0 2px 12px #183b5607; }
+.container { max-width: 1344px; margin-inline: auto; padding-inline: 24px; }
+.row { position: relative; height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.logo { display: flex; align-items: center; gap: 10px; flex-shrink: 0; color: #183b56; }
+.logo span { font-size: 20px; font-weight: 800; white-space: nowrap; }
+.desktopNav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; width: max-content; }
+.navButton { display: inline-flex; align-items: center; gap: 4px; padding: 10px 6px; color: #626971; font-size: 15px; font-weight: 500; line-height: 1.8; white-space: nowrap; border-radius: 9px; transition: color 180ms, background 180ms; }
+.navButton:hover, .navButton[data-state=open] { background: #f7f6f2; color: #183b56; }
+.navButton[aria-current=page] { color: #183b56; }
+.desktopAccount { display: flex; align-items: center; max-width: 210px; }
+.login { min-height: 40px; padding: 7px 15px; font-size: 14px; font-weight: 600; color: #646c72; border: 1px solid #e7e1d8; border-radius: 11px; background: white; white-space: nowrap; box-shadow: 0 2px 4px #183b5605; transition: background 180ms; }
+.login:hover { background: #f8f7f3; }
+.account { display: flex; align-items: center; gap: 9px; padding: 5px 8px; border-radius: 12px; color: #626971; }
+.account>span:not([data-slot=avatar]) { font-size: 14px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dropdown { min-width: 210px; padding: 6px; border: 1px solid #eee9e1; border-radius: 13px; color: #4f5b64; background: white; box-shadow: 0 12px 36px #183b5610; text-align: right; }
+.menuItem { display: flex; align-items: center; justify-content: flex-start; gap: 9px; padding: 10px 12px; font-size: 14px; line-height: 1.9; border-radius: 8px; cursor: pointer; }
+.menuItem:focus { background: #f7f6f2; color: #183b56; }
+.upcoming { color: #9a7651; font-size: 10px; font-weight: 400; margin-inline-start: 3px; }
+.count { display: inline-grid; place-items: center; border-radius: 20px; background: #f1ede5; color: #183b56; font-size: 11px; min-width: 18px; padding-inline: 5px; }
+.mobileControls { display: none; }
+.menuTrigger { height: 40px; width: 40px; display: grid; place-items: center; color: #626971; border-radius: 10px; }
+.sheetOverlay { z-index: 80; }
+.sheet { z-index: 90; width: min(320px, 100vw); max-width: 100vw; background: white; border-color: #eee9e1; padding: 0; overflow-y: auto; }
+.sheetHeader { padding: 24px 40px 20px; border-bottom: 1px solid #f0ece5; }
+.mobileNav { padding: 12px; }
+.mobileLink { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 11px 12px; font-size: 16px; font-weight: 500; line-height: 1.8; color: #626971; text-align: right; border-radius: 10px; }
+.mobileLink:hover, .mobileLink[aria-expanded=true] { background: #f8f7f3; color: #183b56; }
+.mobileChildren { padding-inline-start: 18px; padding-bottom: 8px; }
+.mobileChildren[hidden] { display: none; }
+.mobileChildren button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 10px 12px; text-align: right; font-size: 14px; line-height: 1.9; color: #777e83; border-radius: 8px; }
+.mobileChildren button:hover { background: #f8f7f3; color: #183b56; }
+.mobileActions { display: flex; flex-direction: column; gap: 10px; padding: 20px; border-top: 1px solid #f0ece5; }
+.header button:focus-visible, .sheet button:focus-visible { outline: 2px solid #183b56; outline-offset: 3px; }
+@media(max-width:1279px) {
+  .desktopNav, .desktopAccount { display: none; }
+  .logo { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; }
+  .mobileControls { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+  .login { font-size: 13px; padding-inline: 12px; }
+}
+@media(max-width:639px) { .logo span { display: none; } .container { padding-inline: 20px; } }
+@media(prefers-reduced-motion:reduce) { .header, .header *, .sheet, .sheet *, .sheetOverlay, .dropdown, .dropdown * { transition: none!important; animation: none!important; } }

@@ -44,6 +44,7 @@ def update_service_request(
     )
     previous_status = service_request.status
     previous_expert_id = service_request.assigned_expert_id
+    previous_schedule = service_request.scheduled_for
     target_status = changes.get("status", previous_status)
     assigned_expert = changes.get("assigned_expert")
 
@@ -80,6 +81,24 @@ def update_service_request(
             {"assigned_expert": "Assign an active expert before this status."}
         )
 
+    schedule = changes.get("scheduled_for", previous_schedule)
+    if schedule and ("scheduled_for" in changes or "assigned_expert" in changes):
+        if target_status in {ServiceRequest.Status.COMPLETED, ServiceRequest.Status.CANCELLED}:
+            raise ValidationError({"scheduled_for": "درخواست بسته‌شده قابل زمان‌بندی نیست."})
+        if schedule <= timezone.now():
+            raise ValidationError({"scheduled_for": "زمان نوبت باید در آینده باشد."})
+        if not effective_expert:
+            raise ValidationError({"assigned_expert": "ابتدا کارشناس را تعیین کنید."})
+        # Serialize bookings for the same expert to prevent concurrent overlaps.
+        User.objects.select_for_update().get(pk=effective_expert.pk)
+        from datetime import timedelta
+        if ServiceRequest.objects.filter(
+            assigned_expert=effective_expert,
+            scheduled_for__gt=schedule - timedelta(hours=1),
+            scheduled_for__lt=schedule + timedelta(hours=1),
+        ).exclude(pk=service_request.pk).exclude(status__in=["completed", "cancelled"]).exists():
+            raise ValidationError({"scheduled_for": "این بازه یک‌ساعته برای کارشناس رزرو شده است."})
+
     changes["status"] = target_status
     for field, value in changes.items():
         setattr(service_request, field, value)
@@ -95,7 +114,7 @@ def update_service_request(
     assignment_changed = (
         service_request.assigned_expert_id != previous_expert_id
     )
-    if target_status != previous_status or assignment_changed:
+    if target_status != previous_status or assignment_changed or previous_schedule != service_request.scheduled_for:
         note = str(
             changes.get("admin_note") or changes.get("expert_note") or ""
         )

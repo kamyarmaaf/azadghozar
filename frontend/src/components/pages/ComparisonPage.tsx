@@ -1,4 +1,5 @@
 'use client';
+import { vehicleSpecLabel } from '@/lib/listing-api';
 
 import { useEffect, useMemo, useState } from 'react';
 import { Check, GitCompareArrows, Loader2, Plus, Search, X } from 'lucide-react';
@@ -74,9 +75,9 @@ const categories: ComparisonCategory[] = [
     bestDirection: 'low',
   },
   { key: 'engine', label: 'موتور', getValue: (listing) => listing.engine_description || 'ثبت نشده' },
-  { key: 'transmission', label: 'گیربکس', getValue: (listing) => listing.transmission_label },
-  { key: 'fuel', label: 'نوع سوخت', getValue: (listing) => listing.fuel_type_label },
-  { key: 'drivetrain', label: 'انتقال قدرت', getValue: (listing) => listing.drivetrain_label },
+  { key: 'transmission', label: 'گیربکس', getValue: (listing) => vehicleSpecLabel('transmission', listing.transmission, listing.transmission_label) },
+  { key: 'fuel', label: 'نوع سوخت', getValue: (listing) => vehicleSpecLabel('fuel_type', listing.fuel_type, listing.fuel_type_label) },
+  { key: 'drivetrain', label: 'انتقال قدرت', getValue: (listing) => vehicleSpecLabel('drivetrain', listing.drivetrain, listing.drivetrain_label) },
   { key: 'body', label: 'نوع بدنه', getValue: (listing) => listing.body_type },
   { key: 'color', label: 'رنگ', getValue: (listing) => listing.color },
   { key: 'plate', label: 'نوع پلاک', getValue: (listing) => listing.plate_type_label },
@@ -133,13 +134,16 @@ export function ComparisonPage() {
     const timer = window.setTimeout(() => {
       if (selectedIds.length === 0) {
         setListings([]);
+        setIsLoading(false);
         setLoadError('');
         return;
       }
       setIsLoading(true);
+      setListings([]);
       setLoadError('');
       fetchComparisonListings(selectedIds, controller.signal)
         .then((data) => {
+          if (controller.signal.aborted) return;
           setListings(data);
           if (data.length !== selectedIds.length) {
             syncAvailable(data.map((listing) => listing.id));
@@ -246,7 +250,7 @@ export function ComparisonPage() {
   };
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-6">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -527,6 +531,6 @@ export function ComparisonPage() {
           )}
         </DialogContent>
       </Dialog>
-    </main>
+    </section>
   );
 }

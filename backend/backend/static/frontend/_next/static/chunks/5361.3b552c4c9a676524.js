@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[5361],{95361:(e,r,a)=>{a.r(r),a.d(r,{GalleryDetailPage:()=>t});var l=a(58760),s=a(74597);function t(){return(0,l.jsx)(s.$,{directoryPage:"galleries"})}}}]);

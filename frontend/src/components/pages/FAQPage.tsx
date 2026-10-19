@@ -32,7 +32,7 @@ export function FAQPage() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-background py-8" dir="rtl">
+    <section className="min-h-screen bg-background py-8" dir="rtl">
       <div className="container mx-auto max-w-4xl px-4">
         <button type="button" onClick={() => navigateTo('home')} className="mb-5 text-sm text-muted-foreground">خانه / سؤالات متداول</button>
         <h1 className="mb-2 text-2xl font-bold">سؤالات متداول</h1>
@@ -59,6 +59,6 @@ export function FAQPage() {
           <Button variant="outline" disabled={!data.next || loading} onClick={() => setPage((value) => value + 1)}>بعدی <ChevronLeft className="size-4" /></Button>
         </div>}
       </div>
-    </main>
+    </section>
   );
 }

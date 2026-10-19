@@ -6,7 +6,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-vazirmatn), Tahoma, Arial, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -99,7 +99,7 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-vazirmatn), Tahoma, Arial, sans-serif;
     direction: rtl;
     color: #1a1a2e;
   }

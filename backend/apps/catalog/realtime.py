@@ -79,6 +79,9 @@ class ListingEventConsumer(AsyncJsonWebsocketConsumer):
         # Writes go through the authenticated, rate-limited HTTP endpoint.
         await self.close(code=4400)
 
+    async def listing_read(self, event):
+        await self.send_json({"type": "message.read", **event["payload"]})
+
     async def listing_message(self, event):
         await self.send_json({"type": "message.created", **event["payload"]})
 
@@ -100,6 +103,8 @@ def broadcast_listing_message(conversation, message):
             "sender_id": message.sender_id,
             "text": message.text,
             "created_at": message.created_at.isoformat(),
+            "read_at": None,
+            "client_message_id": str(message.client_message_id) if message.client_message_id else None,
         },
     }
     for user_id in {conversation.buyer_id, conversation.owner_id}:
@@ -109,3 +114,20 @@ def broadcast_listing_message(conversation, message):
             )
         except Exception:
             logger.exception("Could not publish listing message event for user %s", user_id)
+
+
+def broadcast_listing_read(conversation, reader_id, up_to_message_id, read_at):
+    layer = get_channel_layer()
+    if layer is None:
+        return
+    payload = {
+        "conversation_id": conversation.pk, "reader_id": reader_id,
+        "up_to_message_id": up_to_message_id, "read_at": read_at.isoformat(),
+    }
+    for user_id in {conversation.buyer_id, conversation.owner_id}:
+        try:
+            async_to_sync(layer.group_send)(
+                user_group(user_id), {"type": "listing.read", "payload": payload}
+            )
+        except Exception:
+            logger.exception("Could not publish listing read receipt for user %s", user_id)

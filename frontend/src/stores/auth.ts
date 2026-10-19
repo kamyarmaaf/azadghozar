@@ -1,6 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
+import { ApiError, getAuthSessionVersion, getRefreshToken } from '@/lib/api';
 import { persist } from 'zustand/middleware';
 import {
   claimReferralReward,
@@ -26,6 +27,7 @@ import {
   type SignupCompleteInput,
   type UserRole,
 } from '@/lib/account-api';
+import { useNotifications } from '@/stores/notifications';
 import { useFavorites } from '@/stores/favorites';
 
 export type { AuthUser, ReferralRecord, ReferralState, UserRole };
@@ -85,7 +87,7 @@ interface AuthState {
     identifier: string,
     password: string,
   ) => Promise<AuthUser>;
-  requestSmsLogin: (phoneNumber: string) => Promise<void>;
+  requestSmsLogin: (phoneNumber: string) => Promise<{ resendIn: number }>;
   confirmSmsLogin: (
     phoneNumber: string,
     otp: string,
@@ -115,6 +117,37 @@ function authenticatedState(user: AuthUser) {
     isAuthenticated: true,
     isLoading: false,
   };
+}
+
+let profileMutation: Promise<void> = Promise.resolve();
+let profileMutationVersion: string | null = null;
+let profileRevision = 0;
+export function queueAccountProfileTask<T>(operation: () => Promise<T>): Promise<T> {
+  const version = getAuthSessionVersion();
+  if (profileMutationVersion !== version) {
+    profileMutation = Promise.resolve();
+    profileMutationVersion = version;
+  }
+  const pending = profileMutation.then(async () => {
+    if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
+    profileRevision++;
+    try {
+      const result = await operation();
+      if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
+      return result;
+    } finally { profileRevision++; }
+  });
+  profileMutation = pending.then(() => {}, () => {});
+  return pending;
+}
+function queueProfileMutation(operation: () => Promise<AuthUser>, apply: (user: AuthUser) => void) {
+  const version = getAuthSessionVersion();
+  return queueAccountProfileTask(async () => {
+    const user = await operation();
+    if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
+    apply(user);
+    return user;
+  });
 }
 
 export const useAuth = create<AuthState>()(
@@ -152,7 +185,9 @@ export const useAuth = create<AuthState>()(
       finishRegistration: async (input) => {
         set({ isLoading: true });
         try {
+          const version = getAuthSessionVersion();
           const user = await completeSignup(input);
+          if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
           set(authenticatedState(user));
           return user;
         } finally {
@@ -165,8 +200,8 @@ export const useAuth = create<AuthState>()(
         try {
           const user = await passwordLogin(identifier, password);
           set(authenticatedState(user));
-          void get().loadReferralState();
-          void get().loadRoleChanges();
+          void get().loadReferralState().catch(() => {});
+          void get().loadRoleChanges().catch(() => {});
           return user;
         } finally {
           set({ isLoading: false });
@@ -176,7 +211,7 @@ export const useAuth = create<AuthState>()(
       requestSmsLogin: async (phoneNumber) => {
         set({ isLoading: true });
         try {
-          await requestLoginOtp(phoneNumber);
+          return await requestLoginOtp(phoneNumber);
         } finally {
           set({ isLoading: false });
         }
@@ -187,8 +222,8 @@ export const useAuth = create<AuthState>()(
         try {
           const user = await verifyLoginOtp(phoneNumber, otp);
           set(authenticatedState(user));
-          void get().loadReferralState();
-          void get().loadRoleChanges();
+          void get().loadReferralState().catch(() => {});
+          void get().loadRoleChanges().catch(() => {});
           return user;
         } finally {
           set({ isLoading: false });
@@ -196,11 +231,21 @@ export const useAuth = create<AuthState>()(
       },
 
       refreshSession: async () => {
+        const userId = get().currentUser?.id;
+        const revision = profileRevision;
+        const version = getAuthSessionVersion();
         try {
           const user = await fetchCurrentUser();
+          if (version !== getAuthSessionVersion() || revision !== profileRevision) return null;
           set(authenticatedState(user));
           return user;
-        } catch {
+        } catch (error) {
+          if (version !== getAuthSessionVersion() && !(
+            error instanceof ApiError && [401, 403].includes(error.status) &&
+            !getRefreshToken() && get().currentUser?.id === userId
+          )) return null;
+          // A temporary network/server failure must not log the user out.
+          if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return null;
           clearSession();
           useFavorites.getState().reset();
           set({
@@ -217,9 +262,7 @@ export const useAuth = create<AuthState>()(
       updateProfile: async (input) => {
         set({ isLoading: true });
         try {
-          const user = await updateCurrentUserProfile(input);
-          set(authenticatedState(user));
-          return user;
+          return await queueProfileMutation(() => updateCurrentUserProfile(input), user => set(authenticatedState(user)));
         } finally {
           set({ isLoading: false });
         }
@@ -228,21 +271,18 @@ export const useAuth = create<AuthState>()(
       updateBusinessImages: async (input) => {
         set({ isLoading: true });
         try {
-          const user = await updateBusinessMedia(input);
-          set(authenticatedState(user));
-          return user;
+          return await queueProfileMutation(() => updateBusinessMedia(input), user => set(authenticatedState(user)));
         } finally {
           set({ isLoading: false });
         }
       },
 
       updateProfilePhoto: async (photo) => {
-        const user = await updateProfilePhoto(photo);
-        set(authenticatedState(user));
-        return user;
+        return queueProfileMutation(() => updateProfilePhoto(photo), user => set(authenticatedState(user)));
       },
 
       logout: () => {
+        set({ isLoading: false });
         clearSession();
         useFavorites.getState().reset();
         set({
@@ -264,14 +304,18 @@ export const useAuth = create<AuthState>()(
       },
 
       submitRoleChange: async (toRole, reason) => {
+        const version = getAuthSessionVersion();
         const request = await createRoleChange({ toRole, reason });
+        if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
         set({ pendingRoleChange: request });
         return request;
       },
 
       loadRoleChanges: async () => {
         if (!get().isAuthenticated) return null;
+        const version = getAuthSessionVersion();
         const requests = await fetchMyRoleChanges();
+        if (version !== getAuthSessionVersion()) return null;
         const latest = requests[0] || null;
         set({ pendingRoleChange: latest });
         if (latest?.status === 'approved') {
@@ -282,7 +326,9 @@ export const useAuth = create<AuthState>()(
 
       loadReferralState: async () => {
         if (!get().isAuthenticated) return;
+        const version = getAuthSessionVersion();
         const referral = await fetchReferralStats();
+        if (version !== getAuthSessionVersion()) return;
         set({ referral });
       },
 
@@ -306,3 +352,13 @@ export const useAuth = create<AuthState>()(
     },
   ),
 );
+
+
+// Invalidate pending favorites requests whenever the account identity changes.
+useAuth.subscribe((state, previous) => {
+  if (state.currentUser?.id !== previous.currentUser?.id) {
+    useNotifications.getState().reset();
+    useFavorites.getState().reset();
+    useAuth.setState({ referral: defaultReferralState, pendingRoleChange: null });
+  }
+});

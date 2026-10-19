@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[8692],{48692:(e,a,s)=>{s.r(a),s.d(a,{SpecialSalePage:()=>u});var c=s(58760),n=s(25466);function u(){return(0,c.jsx)(n.w,{kind:"special"})}}}]);

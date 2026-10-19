@@ -1,16 +1,24 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2 } from 'lucide-react';
 import { useAuth } from '@/stores/auth';
+import { ApiError, getAuthSessionVersion } from '@/lib/api';
 import { compressImage, formatFileSize } from '@/lib/image-compression';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 
 export function ProfilePhotoUploader() {
+  const user = useAuth(state => state.currentUser);
+  return user ? <ProfilePhotoEditor key={user.id} /> : null;
+}
+function ProfilePhotoEditor() {
   const currentUser = useAuth((state) => state.currentUser);
   const updateProfilePhoto = useAuth((state) => state.updateProfilePhoto);
   const inputRef = useRef<HTMLInputElement>(null);
+  const uploadLock = useRef(false);
+  const activePreview = useRef('');
+  useEffect(() => () => { if (activePreview.current) URL.revokeObjectURL(activePreview.current); }, []);
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -18,7 +26,9 @@ export function ProfilePhotoUploader() {
   const canUseProfilePhoto = currentUser?.role === 'buyer' || currentUser?.role === 'seller';
 
   async function selectFile(file?: File) {
-    if (!file || busy || !canUseProfilePhoto) return;
+    if (!file || uploadLock.current || !canUseProfilePhoto) return;
+    uploadLock.current = true;
+    const version = getAuthSessionVersion();
     setBusy(true);
     setMessage('در حال فشرده‌سازی تصویر...');
     setError('');
@@ -31,6 +41,8 @@ export function ProfilePhotoUploader() {
         fallbackName: 'profile-photo',
       });
       objectUrl = result.previewUrl;
+      activePreview.current = objectUrl;
+      if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
       setPreview(objectUrl);
       setMessage('در حال ذخیرهٔ تصویر...');
       await updateProfilePhoto(result.file);
@@ -42,6 +54,8 @@ export function ProfilePhotoUploader() {
       setPreview('');
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       if (inputRef.current) inputRef.current.value = '';
+      uploadLock.current = false;
+      activePreview.current = '';
       setBusy(false);
     }
   }

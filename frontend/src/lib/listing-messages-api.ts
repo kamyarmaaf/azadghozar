@@ -28,6 +28,7 @@ export interface ListingConversation {
   last_message_text: string;
   last_message_at: string | null;
   created_at: string;
+  unread_count: number;
 }
 
 export interface ListingMessage {
@@ -35,6 +36,8 @@ export interface ListingMessage {
   sender_id: number;
   text: string;
   created_at: string;
+  read_at: string | null;
+  client_message_id: string | null;
 }
 
 export interface Paginated<T> {
@@ -60,10 +63,17 @@ export function fetchListingMessages(conversationId: number, page = 1) {
   return apiRequest<Paginated<ListingMessage>>(`/catalog/conversations/${conversationId}/messages/?page=${page}`, { authenticated: true });
 }
 
-export function sendListingMessage(conversationId: number, text: string) {
+export function sendListingMessage(conversationId: number, text: string, clientMessageId: string) {
   return apiRequest<ListingMessage>(`/catalog/conversations/${conversationId}/messages/`, {
     method: 'POST',
     authenticated: true,
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, client_message_id: clientMessageId }),
+  });
+}
+
+export function markListingMessagesRead(conversationId: number, upToMessageId: number) {
+  return apiRequest<{ read_at: string; up_to_message_id: number }>(`/catalog/conversations/${conversationId}/read/`, {
+    method: 'POST', authenticated: true,
+    body: JSON.stringify({ up_to_message_id: upToMessageId }),
   });
 }

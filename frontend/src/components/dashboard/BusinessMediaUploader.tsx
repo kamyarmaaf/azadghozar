@@ -1,9 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, ImagePlus, Loader2, Upload } from 'lucide-react';
 import { compressImage, formatFileSize } from '@/lib/image-compression';
 import { useAuth } from '@/stores/auth';
+import { ApiError, getAuthSessionVersion } from '@/lib/api';
 import { OptimizedImage } from '@/components/ui/optimized-image';
 import { Button } from '@/components/ui/button';
 
@@ -31,12 +32,20 @@ const mediaOptions = {
 } as const;
 
 export function BusinessMediaUploader({ kind }: BusinessMediaUploaderProps) {
+  const user = useAuth(state => state.currentUser);
+  if (!user?.businessAccess?.is_owner || !['gallery', 'agency'].includes(user.role)) return <p className="text-sm text-muted-foreground">تغییر تصاویر کسب‌وکار فقط برای مالک امکان‌پذیر است.</p>;
+  return <BusinessMediaEditor key={`${user.id}:${kind}`} kind={kind} />;
+}
+function BusinessMediaEditor({ kind }: BusinessMediaUploaderProps) {
   const config = mediaOptions[kind];
   const currentUser = useAuth((state) => state.currentUser);
   const updateBusinessImages = useAuth((state) => state.updateBusinessImages);
   const inputRef = useRef<HTMLInputElement>(null);
+  const uploadLock = useRef(false);
+  const activePreview = useRef('');
+  useEffect(() => () => { if (activePreview.current) URL.revokeObjectURL(activePreview.current); }, []);
   const currentUrl = kind === 'logo' ? currentUser?.businessLogo : currentUser?.businessCover;
-  const [previewUrl, setPreviewUrl] = useState(currentUrl || '');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -44,7 +53,9 @@ export function BusinessMediaUploader({ kind }: BusinessMediaUploaderProps) {
   const displayedPreviewUrl = previewUrl || currentUrl || '';
 
   const selectFile = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || uploadLock.current) return;
+    uploadLock.current = true;
+    const version = getAuthSessionVersion();
     setIsUploading(true);
     setError('');
     setMessage('در حال فشرده‌سازی تصویر...');
@@ -58,23 +69,26 @@ export function BusinessMediaUploader({ kind }: BusinessMediaUploaderProps) {
         fallbackName: `business-${kind}`,
       });
       localPreview = compressed.previewUrl;
+      activePreview.current = localPreview;
+      if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
       setPreviewUrl(localPreview);
       setMessage(`فشرده شد: ${formatFileSize(compressed.originalBytes)} ← ${formatFileSize(compressed.compressedBytes)}`);
-      const user = await updateBusinessImages(
+      await updateBusinessImages(
         kind === 'logo'
           ? { businessLogo: compressed.file }
           : { businessCover: compressed.file },
       );
-      const savedUrl = kind === 'logo' ? user.businessLogo : user.businessCover;
-      setPreviewUrl(savedUrl);
+      setPreviewUrl('');
       setMessage(`با موفقیت ذخیره شد · ${formatFileSize(compressed.compressedBytes)}`);
     } catch (uploadError) {
-      setPreviewUrl(currentUrl || '');
+      setPreviewUrl('');
       setMessage('');
       setError(uploadError instanceof Error ? uploadError.message : 'بارگذاری تصویر انجام نشد.');
     } finally {
       if (localPreview) URL.revokeObjectURL(localPreview);
       if (inputRef.current) inputRef.current.value = '';
+      uploadLock.current = false;
+      activePreview.current = '';
       setIsUploading(false);
     }
   };

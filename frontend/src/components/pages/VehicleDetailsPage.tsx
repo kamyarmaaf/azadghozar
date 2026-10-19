@@ -1,4 +1,6 @@
 'use client';
+import { vehicleSpecLabel } from '@/lib/listing-api';
+import { recordContact } from '@/lib/operations-api';
 
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -204,11 +206,11 @@ export function VehicleDetailsPage() {
   const specs = [
     { icon: Calendar, label: 'سال ساخت', value: toPersianNumber(vehicle.production_year) },
     { icon: Gauge, label: 'کارکرد', value: formatMileage(vehicle.mileage) },
-    { icon: Cog, label: 'گیربکس', value: vehicle.transmission_label },
-    { icon: Fuel, label: 'سوخت', value: vehicle.fuel_type_label },
+    { icon: Cog, label: 'گیربکس', value: vehicleSpecLabel('transmission', vehicle.transmission, vehicle.transmission_label) },
+    { icon: Fuel, label: 'سوخت', value: vehicleSpecLabel('fuel_type', vehicle.fuel_type, vehicle.fuel_type_label) },
     { icon: Car, label: 'بدنه', value: vehicle.body_type },
     { icon: Palette, label: 'رنگ', value: vehicle.color },
-    { icon: ArrowUpDown, label: 'انتقال قدرت', value: vehicle.drivetrain_label },
+    { icon: ArrowUpDown, label: 'انتقال قدرت', value: vehicleSpecLabel('drivetrain', vehicle.drivetrain, vehicle.drivetrain_label) },
     { icon: ShieldCheck, label: 'نوع پلاک', value: vehicle.plate_type_label },
   ];
   const nextImage = () => setActiveImage((previous) => (previous + 1) % images.length);
@@ -216,7 +218,7 @@ export function VehicleDetailsPage() {
   const title = `${vehicle.brand_name} ${vehicle.model_name}`;
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-6 max-w-7xl">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -325,7 +327,8 @@ export function VehicleDetailsPage() {
                 </div>
                 <Separator />
                 <div className="space-y-2">
-                  {vehicle.contact_preference !== 'chat' && <Button asChild className="w-full gap-2" size="lg"><a href={`tel:${vehicle.contact_number}`} dir="ltr"><Phone className="size-4" />{vehicle.contact_number}</a></Button>}
+                  <Button variant="outline" className="w-full gap-2" onClick={() => navigateTo("inspection", { listingId: vehicle.id })}><SearchCheck className="size-4" />درخواست بازرسی این آگهی</Button>
+                  {vehicle.contact_preference !== 'chat' && <Button asChild className="w-full gap-2" size="lg"><a onClick={() => void recordContact(vehicle.id)} href={`tel:${vehicle.contact_number}`} dir="ltr"><Phone className="size-4" />{vehicle.contact_number}</a></Button>}
                   {vehicle.contact_preference !== 'phone' && vehicle.owner !== currentUser?.id && <Button variant="outline" className="w-full gap-2" size="lg" onClick={openMessages}><MessageSquare className="size-4" />پیام به صاحب آگهی</Button>}
                 </div>
               </CardContent>
@@ -335,7 +338,6 @@ export function VehicleDetailsPage() {
               <Button className="w-full gap-2" disabled={isFavoriteLoading} variant={isFavorite ? 'secondary' : 'outline'} onClick={() => void handleFavorite()}>{isFavoriteLoading ? <Loader2 className="size-4 animate-spin" /> : <Heart className={`size-4 ${isFavorite ? 'fill-destructive text-destructive' : ''}`} />}{isFavorite ? 'حذف از علاقه‌مندی' : 'افزودن به علاقه‌مندی'}</Button>
               <Button variant="outline" className="w-full gap-2" onClick={handleComparison}><GitCompareArrows className="size-4" />{isCompared ? 'مشاهده مقایسه' : 'افزودن به مقایسه'}</Button>
               <Button variant="outline" className="w-full gap-2" onClick={() => void navigator.share?.({ title, url: window.location.href })}><Share2 className="size-4" />اشتراک‌گذاری</Button>
-              <Button variant="outline" className="w-full gap-2" disabled title="اتصال درخواست بازرسی به این آگهی هنوز انجام نشده است"><SearchCheck className="size-4" />بازرسی این آگهی (به‌زودی)</Button>
             </CardContent></Card>
 
             <Card className="py-0 hidden lg:block"><CardContent className="p-4 space-y-3">
@@ -368,6 +370,6 @@ export function VehicleDetailsPage() {
           {messagesOpen && vehicle && <ListingConversationsPanel listingId={vehicle.id} />}
         </DialogContent>
       </Dialog>
-    </main>
+    </section>
   );
 }

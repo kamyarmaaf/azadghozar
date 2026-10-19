@@ -241,3 +241,90 @@ def test_owner_must_explain_rejected_visit(api_client, buyer_user):
     assert without_reason.status_code == 400
     assert with_reason.status_code == 200
     assert with_reason.data["status"] == ListingVisitRequest.Status.REJECTED
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_visit_rejects_seconds_and_microseconds_in_hour_slots(api_client):
+    listing = create_listing(seller_user())
+    for slot in (future_slot().replace(second=1), future_slot().replace(microsecond=1)):
+        response = api_client.post(reverse("service_requests:visit-create"), {
+            "listing": listing.pk, "contact_name": "Test guest",
+            "contact_phone": "09121112233", "scheduled_for": slot.isoformat(),
+        }, format="json")
+        assert response.status_code == 400
+    assert not ListingVisitRequest.objects.exists()
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_visit_decisions_notify_both_parties_and_preserve_explanation(api_client, buyer_user):
+    from apps.operations.models import Notification
+
+    owner = seller_user()
+    visit = ListingVisitRequest.objects.create(
+        listing=create_listing(owner), requester=buyer_user, contact_name="Buyer",
+        contact_phone=buyer_user.phone_number, scheduled_for=future_slot(),
+    )
+    url = reverse("service_requests:visit-managed-detail", kwargs={"request_id": visit.public_id})
+    api_client.force_authenticate(owner)
+    confirmed = api_client.patch(url, {"status": "confirmed", "owner_note": "Meet at the gallery"}, format="json")
+    assert confirmed.status_code == 200
+    for user in (owner, buyer_user):
+        assert Notification.objects.filter(user=user).count() == 2
+    assert api_client.patch(url, {"status": "completed"}, format="json").status_code == 400
+    cancelled = api_client.patch(url, {"status": "cancelled"}, format="json")
+    assert cancelled.status_code == 200
+    assert cancelled.data["owner_note"] == "Meet at the gallery"
+    assert api_client.patch(url, {"status": "confirmed"}, format="json").status_code == 400
+    api_client.force_authenticate(buyer_user)
+    mine = api_client.get(reverse("service_requests:visit-mine"))
+    assert mine.data["results"][0]["owner_note"] == "Meet at the gallery"
+    assert mine.data["results"][0]["status"] == "cancelled"
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_expired_visit_cannot_be_confirmed(api_client, buyer_user):
+    owner = seller_user()
+    visit = ListingVisitRequest.objects.create(
+        listing=create_listing(owner), requester=buyer_user, contact_name="Buyer",
+        contact_phone=buyer_user.phone_number, scheduled_for=timezone.now() - timedelta(hours=1),
+    )
+    api_client.force_authenticate(owner)
+    response = api_client.patch(
+        reverse("service_requests:visit-managed-detail", kwargs={"request_id": visit.public_id}),
+        {"status": "confirmed"}, format="json",
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_owner_confirm_and_buyer_cancel_leave_slot_cancelled(buyer_user):
+    from concurrent.futures import ThreadPoolExecutor
+    from django.db import close_old_connections
+    from rest_framework.test import APIClient
+
+    owner = seller_user()
+    visit = ListingVisitRequest.objects.create(
+        listing=create_listing(owner), requester=buyer_user, contact_name="Buyer",
+        contact_phone=buyer_user.phone_number, scheduled_for=future_slot(),
+    )
+    def action(user, name, method, data):
+        close_old_connections()
+        try:
+            client = APIClient()
+            client.force_authenticate(user)
+            return getattr(client, method)(
+                reverse(name, kwargs={"request_id": visit.public_id}), data, format="json"
+            ).status_code
+        finally:
+            close_old_connections()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        confirm = pool.submit(action, owner, "service_requests:visit-managed-detail", "patch", {"status": "confirmed"})
+        cancel = pool.submit(action, buyer_user, "service_requests:visit-cancel", "post", {})
+        assert confirm.result() in (200, 400)
+        assert cancel.result() == 200
+    visit.refresh_from_db()
+    assert visit.status == "cancelled"

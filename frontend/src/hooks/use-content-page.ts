@@ -15,22 +15,24 @@ export function useContentPage<T>(kind: ContentKind, query: ContentQuery) {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
     const timer = window.setTimeout(() => {
-      setLoading(true);
-      fetchContentPage<T>(kind, { page, pageSize, category, q }).then(
+      fetchContentPage<T>(kind, { page, pageSize, category, q }, { signal: controller.signal }).then(
         (response) => {
-          if (!active) return;
+          if (!active || controller.signal.aborted) return;
           setData(response);
           setError('');
         },
         (reason) => {
-          if (!active) return;
+          if (!active || controller.signal.aborted) return;
           setData(null);
           setError(reason instanceof Error ? reason.message : 'دریافت محتوا انجام نشد.');
         },
       ).finally(() => { if (active) setLoading(false); });
     }, q ? 250 : 0);
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
   }, [kind, page, pageSize, category, q, retry]);
 
   return { data, loading, error, reload: () => setRetry((value) => value + 1) };

@@ -1,9 +1,12 @@
 'use client';
+import { vehicleSpecLabel } from '@/lib/listing-api';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Heart, SlidersHorizontal, X, Search, ChevronRight, ChevronLeft, Loader2, RefreshCw } from 'lucide-react';
 import { useCatalogOptions } from '@/hooks/use-catalog-options';
 import { brandLabel } from '@/lib/catalog-options';
+import { ApiError } from '@/lib/api';
+import { buildPageUrl } from '@/lib/routes';
 import { homeListingFilters } from '@/lib/home-listing-filters.mjs';
 import { formatPrice, formatMileage, toPersianNumber } from '@/lib/utils';
 import {
@@ -56,6 +59,7 @@ import {
 } from '@/components/ui/pagination';
 
 const plateTypes = [
+  { value: 'national', label: 'پلاک ملی' },
   { value: 'free-zone', label: 'منطقه آزاد' },
   { value: 'temporary-import', label: 'واردات موقت' },
 ];
@@ -85,6 +89,7 @@ const sortOptions = [
 ];
 
 const plateTypeApiMap: Record<string, string> = {
+  national: 'national',
   'free-zone': 'free_zone',
   'temporary-import': 'temporary_import',
 };
@@ -105,7 +110,7 @@ function optionalPositiveNumber(value: string, multiplier = 1): number | undefin
     .replace(/[,٬\s]/g, '');
   if (!normalized) return undefined;
   const parsed = Number(normalized);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed * multiplier : undefined;
+  return parsed >= 0 && Number.isSafeInteger(parsed * multiplier) ? parsed * multiplier : undefined;
 }
 
 interface FilterProps {
@@ -351,6 +356,8 @@ function FilterSidebar({
 export function BuyPage() {
   const { navigateTo, pageData } = useNavigation();
   const [homeFilters] = useState(() => homeListingFilters(pageData));
+  const [urlFilters] = useState(() => (pageData?.listingFilters || {}) as Record<string, string>);
+  const historyChange = useRef(false);
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
   const hasHydrated = useAuth((state) => state._hasHydrated);
   const favoriteIds = useFavorites((state) => state.favoriteIds);
@@ -362,36 +369,37 @@ export function BuyPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [reloadVersion, setReloadVersion] = useState(0);
-  const [sortBy, setSortBy] = useState('newest');
+  const [sortBy, setSortBy] = useState(['newest', 'cheapest', 'priciest', 'lowest-mileage'].includes(urlFilters.sortBy) ? urlFilters.sortBy : 'newest');
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(() => /^[1-9]\d{0,5}$/.test(urlFilters.page || '') ? Number(urlFilters.page) : 1);
 
   const [search, setSearch] = useState(homeFilters.search);
   const [selectedBrands, setSelectedBrands] = useState<string[]>(homeFilters.brands);
   const [selectedBodyTypes, setSelectedBodyTypes] = useState<string[]>(homeFilters.bodyTypes);
   const [city, setCity] = useState(homeFilters.city);
-  const [plateType, setPlateType] = useState('all');
-  const [brand, setBrand] = useState('all');
-  const [model, setModel] = useState('');
-  const [yearMin, setYearMin] = useState(homeFilters.yearMin);
-  const [yearMax, setYearMax] = useState(homeFilters.yearMax);
-  const [priceMin, setPriceMin] = useState(homeFilters.priceMin);
-  const [priceMax, setPriceMax] = useState(homeFilters.priceMax);
-  const [mileageMin, setMileageMin] = useState(homeFilters.mileageMin);
-  const [mileageMax, setMileageMax] = useState(homeFilters.mileageMax);
-  const [body, setBody] = useState('all');
-  const [color, setColor] = useState('all');
-  const [transmission, setTransmission] = useState('all');
-  const [fuel, setFuel] = useState('all');
-  const [condition, setCondition] = useState('all');
-  const [sellerTypeFilter, setSellerTypeFilter] = useState('all');
-  const [instantSale, setInstantSale] = useState(false);
-  const [specialSale, setSpecialSale] = useState(false);
-  const [inspected, setInspected] = useState(false);
+  const [plateType, setPlateType] = useState(urlFilters.plateType || 'all');
+  const [brand, setBrand] = useState(urlFilters.singleBrand || 'all');
+  const [model, setModel] = useState(urlFilters.model || '');
+  const [yearMin, setYearMin] = useState(urlFilters.yearMin ?? homeFilters.yearMin);
+  const [yearMax, setYearMax] = useState(urlFilters.yearMax ?? homeFilters.yearMax);
+  const [priceMin, setPriceMin] = useState(urlFilters.priceMin ?? homeFilters.priceMin);
+  const [priceMax, setPriceMax] = useState(urlFilters.priceMax ?? homeFilters.priceMax);
+  const [mileageMin, setMileageMin] = useState(urlFilters.mileageMin ?? homeFilters.mileageMin);
+  const [mileageMax, setMileageMax] = useState(urlFilters.mileageMax ?? homeFilters.mileageMax);
+  const [body, setBody] = useState(urlFilters.body || 'all');
+  const [color, setColor] = useState(urlFilters.color || 'all');
+  const [transmission, setTransmission] = useState(urlFilters.transmission || 'all');
+  const [fuel, setFuel] = useState(urlFilters.fuel || 'all');
+  const [condition, setCondition] = useState(urlFilters.condition || 'all');
+  const [sellerTypeFilter, setSellerTypeFilter] = useState(urlFilters.sellerType || 'all');
+  const [instantSale, setInstantSale] = useState(urlFilters.instantSale === 'true');
+  const [specialSale, setSpecialSale] = useState(urlFilters.specialSale === 'true');
+  const [inspected, setInspected] = useState(urlFilters.inspected === 'true');
   const updateFilter = <T,>(
     setter: React.Dispatch<React.SetStateAction<T>>,
     value: T,
   ) => {
+    historyChange.current = true;
     setIsLoading(true);
     setCurrentPage(1);
     setter(value);
@@ -404,9 +412,38 @@ export function BuyPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
+      const listingFilters = Object.fromEntries(Object.entries({
+        plateType, singleBrand: brand, model, yearMin, yearMax, priceMin, priceMax,
+        mileageMin, mileageMax, body, color, transmission, fuel, condition,
+        sellerType: sellerTypeFilter, instantSale, specialSale, inspected, sortBy, page: currentPage,
+      }).filter(([key, value]) => value !== '' && value !== 'all' && value !== false && !(key === 'page' && value === 1) && !(key === 'sortBy' && value === 'newest')));
+      const url = buildPageUrl('buy', { search, brands: selectedBrands, bodyTypes: selectedBodyTypes, city, listingFilters });
+      if (url !== window.location.pathname + window.location.search) {
+        const state = window.history.state || {};
+        if (historyChange.current) window.history.pushState({ ...state, azadgozarIndex: (state.azadgozarIndex || 0) + 1 }, '', url);
+        else window.history.replaceState(state, '', url);
+      }
+      historyChange.current = false;
       setIsLoading(true);
+      for (const [label, min, max, multiplier] of [
+        ['سال', yearMin, yearMax, 1],
+        ['قیمت', priceMin, priceMax, 1_000_000],
+        ['کارکرد', mileageMin, mileageMax, 1_000],
+      ] as const) {
+        const low = optionalPositiveNumber(min, multiplier);
+        const high = optionalPositiveNumber(max, multiplier);
+        if ((min.trim() && low === undefined) || (max.trim() && high === undefined) || (low !== undefined && high !== undefined && low > high)) {
+          setListings([]);
+          setTotalListings(0);
+          setLoadError('بازه ' + label + ' معتبر نیست؛ مقدار غیرمنفی وارد کنید و حداکثر را کمتر از حداقل نگذارید.');
+          setIsLoading(false);
+          return;
+        }
+      }
       void fetchVehicleListings({
+        signal: controller.signal,
         page: currentPage,
         pageSize: VEHICLES_PER_PAGE,
         q: search.trim() || undefined,
@@ -430,7 +467,7 @@ export function BuyPage() {
         sellerType: sellerTypeFilter === 'dealership' ? 'agency' : sellerTypeFilter === 'all' ? undefined : sellerTypeFilter,
         instantSale: instantSale || undefined,
         specialSale: specialSale || undefined,
-        inspected,
+        inspected: inspected || undefined,
         ordering: sortBy as 'newest' | 'cheapest' | 'priciest' | 'lowest-mileage',
         summary: true,
       }).then((response) => {
@@ -440,6 +477,10 @@ export function BuyPage() {
         setLoadError('');
       }).catch((error) => {
         if (cancelled) return;
+        if (error instanceof ApiError && error.status === 404 && currentPage > 1) {
+          setCurrentPage(1);
+          return;
+        }
         setListings([]);
         setTotalListings(0);
         setLoadError(error instanceof Error ? error.message : 'دریافت آگهی‌ها انجام نشد.');
@@ -449,6 +490,7 @@ export function BuyPage() {
     }, 250);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [
@@ -505,6 +547,7 @@ export function BuyPage() {
   };
 
   const clearFilters = () => {
+    historyChange.current = true;
     setIsLoading(true);
     setCurrentPage(1);
     setSearch(''); setSelectedBrands([]); setSelectedBodyTypes([]); setCity('');
@@ -514,11 +557,13 @@ export function BuyPage() {
     setTransmission('all'); setFuel('all'); setCondition('all');
     setSellerTypeFilter('all'); setInstantSale(false); setSpecialSale(false);
     setInspected(false);
+    setSortBy('newest');
   };
 
   const activeFilterCount = [search.trim() !== '', selectedBrands.length > 0, selectedBodyTypes.length > 0, city.trim() !== '', plateType !== 'all', brand !== 'all', model !== '', yearMin !== '', yearMax !== '', priceMin !== '', priceMax !== '', mileageMin !== '', mileageMax !== '', body !== 'all', color !== 'all', transmission !== 'all', fuel !== 'all', condition !== 'all', sellerTypeFilter !== 'all', instantSale, specialSale, inspected].filter(Boolean).length;
   const goToPage = (page: number) => {
     if (page === currentPage || page < 1 || page > totalPages) return;
+    historyChange.current = true;
     setIsLoading(true);
     setCurrentPage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -554,7 +599,7 @@ export function BuyPage() {
   };
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-6">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -573,7 +618,7 @@ export function BuyPage() {
           <Input id="listing-search" placeholder="نام خودرو، برند یا مدل را جست‌وجو کنید" value={search} onChange={(event) => updateFilter(setSearch, event.target.value)} className="max-w-lg" />
         </div>
 
-        <div className="flex items-center justify-between mb-6">
+        <div className="mb-6 flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold">خرید خودرو</h1>
             <p className="text-muted-foreground text-sm mt-1">
@@ -697,7 +742,7 @@ export function BuyPage() {
                         </span>
                         <span className="flex items-center gap-1">
                           <span className="size-1.5 rounded-full bg-muted-foreground" />
-                          {vehicle.transmission_label}
+                          {vehicleSpecLabel('transmission', vehicle.transmission, vehicle.transmission_label)}
                         </span>
                       </div>
                       <div className="flex items-center justify-between pt-2 border-t">
@@ -772,7 +817,7 @@ export function BuyPage() {
           </div>
         </div>
       </div>
-    </main>
+    </section>
   );
 }
 

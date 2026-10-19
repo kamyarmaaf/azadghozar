@@ -1,4 +1,5 @@
 'use client';
+import { vehicleSpecLabel } from '@/lib/listing-api';
 
 import { useEffect } from 'react';
 import {
@@ -143,7 +144,7 @@ export function FavoritesPage() {
                   <div className="flex items-center gap-3 text-xs text-muted-foreground mb-3 flex-wrap">
                     <span className="flex items-center gap-1"><CalendarDays className="size-3" />{toPersianNumber(listing.production_year)}</span>
                     <span className="flex items-center gap-1"><Gauge className="size-3" />{formatMileage(listing.mileage)}</span>
-                    <span className="flex items-center gap-1"><Fuel className="size-3" />{listing.fuel_type_label}</span>
+                    <span className="flex items-center gap-1"><Fuel className="size-3" />{vehicleSpecLabel('fuel_type', listing.fuel_type, listing.fuel_type_label)}</span>
                   </div>
                   <span className="text-sm font-bold text-brand">
                     {listing.price === null ? 'برای قیمت تماس بگیرید' : formatPrice(listing.price)}

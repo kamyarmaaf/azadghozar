@@ -1,4 +1,5 @@
 'use client';
+import { AnalyticsPanel } from '@/components/dashboard/ActivityPanels';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigation } from '@/stores/navigation';
@@ -250,7 +251,7 @@ export function SellerDashboardPage() {
 
           {/* Stats Tab */}
           <TabsContent value="stats" className="mt-6">
-            <ComingSoonNotice title="گزارش عملکرد" detail="بازدید روزانه و تماس‌های امروز هنوز ثبت نمی‌شوند؛ مقادیر نمایشی حذف شده‌اند. اعداد زیر فقط از آگهی‌های بارگیری‌شده در این صفحه محاسبه می‌شوند." />
+            <AnalyticsPanel />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <Card className="hover-lift shadow-card">
                 <CardContent className="p-5">

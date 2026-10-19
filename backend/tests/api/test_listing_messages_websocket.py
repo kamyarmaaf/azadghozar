@@ -73,6 +73,19 @@ def test_http_message_is_pushed_only_to_the_two_participants(api_client, buyer_u
                 assert event["message"]["id"] == response.data["id"]
                 assert event["message"]["text"] == "آیا موجود است؟"
             assert await stranger_socket.receive_nothing(timeout=0.2)
+            api_client.force_authenticate(user=owner)
+            receipt = await sync_to_async(api_client.post, thread_sensitive=True)(
+                reverse("catalog:listing-conversation-read", args=[created.data["id"]]),
+                {"up_to_message_id": response.data["id"]}, format="json"
+            )
+            assert receipt.status_code == 200
+            for client in (buyer_socket, owner_socket):
+                event = await client.receive_json_from(timeout=2)
+                assert event["type"] == "message.read"
+                assert event["reader_id"] == owner.pk
+                assert event["up_to_message_id"] == response.data["id"]
+                assert event["read_at"]
+            assert await stranger_socket.receive_nothing(timeout=0.2)
         finally:
             for client in clients:
                 await client.disconnect()

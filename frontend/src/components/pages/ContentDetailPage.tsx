@@ -35,7 +35,7 @@ export function ContentDetailPage({ kind }: { kind: 'videos' | 'articles' }) {
   const article = !isVideo ? content as Article | null : null;
 
   return (
-    <main className="min-h-screen bg-background py-8" dir="rtl">
+    <section className="min-h-screen bg-background py-8" dir="rtl">
       <div className="container mx-auto max-w-4xl px-4">
         <button type="button" onClick={() => navigateTo(isVideo ? 'videos' : 'blog')} className="mb-6 text-sm text-muted-foreground">بازگشت به {isVideo ? 'ویدیوها' : 'مجله خودرو'}</button>
         {!validSlug && <p className="py-10 text-sm text-destructive">آدرس محتوا نامعتبر است.</p>}
@@ -57,6 +57,6 @@ export function ContentDetailPage({ kind }: { kind: 'videos' | 'articles' }) {
           <div className="max-w-none leading-8 text-muted-foreground [&_h2]:my-5 [&_h2]:text-xl [&_h2]:font-bold [&_li]:mr-5 [&_p]:mb-4 [&_ul]:list-disc" dir="rtl"><ReactMarkdown>{content.content || ''}</ReactMarkdown></div>
         </article>}
       </div>
-    </main>
+    </section>
   );
 }

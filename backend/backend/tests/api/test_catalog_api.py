@@ -19,6 +19,14 @@ from apps.catalog.models import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_catalog(db):
+    """Catalog API cases build their own brands, independently of seed migrations."""
+    VehicleTrim.objects.all().delete()
+    VehicleModel.objects.all().delete()
+    Brand.objects.all().delete()
+
+
 @pytest.mark.api
 @pytest.mark.django_db
 def test_body_types_are_public_and_staff_can_manage_them(api_client, staff_user):

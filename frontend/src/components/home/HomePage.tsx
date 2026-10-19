@@ -4,30 +4,17 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Star,
   ShieldCheck,
   Play,
-  Clock,
+  Pause,
   MapPin,
   Search,
   Car,
-  Building2,
   Zap,
   Award,
-  Eye,
   ArrowLeft,
   Filter,
   X,
-  Store,
-  TrendingUp,
-  MessageCircle,
-  Phone,
-  Share2,
-  BookmarkPlus,
-  Sparkles,
-  Users,
-  BarChart3,
-  Gem,
   ChevronDown,
   Check,
   RotateCcw,
@@ -44,13 +31,6 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog';
-import {
   Popover,
   PopoverTrigger,
   PopoverContent,
@@ -60,9 +40,6 @@ import {
   cn,
 } from '@/lib/utils';
 import {
-  heroImages,
-  bodyTypeImages,
-  budgetImages,
   cities,
 } from '@/lib/mock-data';
 import { useNavigation } from '@/stores/navigation';
@@ -74,9 +51,13 @@ import {
   fetchVehicleListings,
   type PublicListingSummary,
 } from '@/lib/listing-api';
+import { ListingRail, AuctionSection, SmartIdentitySection, BodyTypeRail } from './PremiumHomeSections';
+import premiumStyles from './premium-home.module.css';
+import referenceStyles from './reference-home.module.css';
+import { ReferenceHero } from './ReferenceHero';
 import { PublicListingCard } from '@/components/vehicle/PublicListingCard';
 import { useContentPage } from '@/hooks/use-content-page';
-import { contentDate, contentImageUrl, type Article, type EducationalVideo, type FrequentlyAskedQuestion } from '@/lib/content-api';
+import { contentDate, contentImageUrl, type ArticleSummary, type EducationalVideoSummary, type FrequentlyAskedQuestion } from '@/lib/content-api';
 import {
   fetchBusinesses,
   type BusinessKind,
@@ -102,10 +83,14 @@ function useHorizontalScroll() {
 function useHomeListings(kind: 'instant' | 'special' | 'latest') {
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     void fetchVehicleListings({
+      signal: controller.signal,
       pageSize: kind === 'latest' ? 6 : 8,
       instantSale: kind === 'latest' ? false : kind === 'instant' ? true : undefined,
       specialSale: kind === 'latest' ? false : kind === 'special' ? true : undefined,
@@ -117,17 +102,33 @@ function useHomeListings(kind: 'instant' | 'special' | 'latest') {
         setListings(response.results);
       })
       .catch(() => {
-        if (!cancelled) setListings([]);
+        if (!cancelled) { setListings([]); setError(true); }
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
-  }, [kind]);
+  }, [kind, retry]);
 
-  return { listings, isLoading };
+  return { listings, isLoading, error, reload: () => { setIsLoading(true); setError(false); setRetry(value => value + 1); } };
+}
+
+/** Mount data-heavy sections shortly before they enter the viewport. */
+function DeferredHomeSection({ children, height = 420 }: { children: React.ReactNode; height?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (!ref.current || !('IntersectionObserver' in window)) { setReady(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { setReady(true); observer.disconnect(); }
+    }, { rootMargin: '400px' });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={ref} style={ready ? undefined : { minHeight: height }}>{ready ? children : null}</div>;
 }
 
 function useHomeBusinesses(kind: BusinessKind) {
@@ -147,7 +148,7 @@ function useHomeBusinesses(kind: BusinessKind) {
 /* ------------------------------------------------------------------ */
 function Section({ children, className = '', id }: { children: React.ReactNode; className?: string; id?: string }) {
   return (
-    <section id={id} className={`container mx-auto px-6 py-14 ${className}`}>
+    <section id={id} className={`container mx-auto px-6 py-14 ${referenceStyles.section} ${className}`}>
       {children}
     </section>
   );
@@ -177,20 +178,22 @@ export function HomePage() {
   }, [hasHydrated, isAuthenticated, loadFavorites]);
 
   return (
-    <div className="bg-white">
-      <HeroSlider />
+    <div className={referenceStyles.home}>
+      <ReferenceHero />
       <SmartSearch />
-      <BrandsSection />
-      <TrustedDealerships />
-      <BudgetSection />
-      <InstantSaleSection />
-      <TrustedGalleries />
-      <SpecialOffersSection />
       <BodyStylesSection />
-      <LatestListingsSection />
-      <EducationalVideos />
-      <FAQSection />
-      <BlogSection />
+      <AuctionSection />
+      <DeferredHomeSection height={450}><LatestListingsSection /></DeferredHomeSection>
+      <BudgetSection />
+      <DeferredHomeSection><TrustedDealerships /></DeferredHomeSection>
+      <BrandsSection />
+      <DeferredHomeSection height={500}><InstantSaleSection /></DeferredHomeSection>
+      <DeferredHomeSection><TrustedGalleries /></DeferredHomeSection>
+      <DeferredHomeSection height={500}><SpecialOffersSection /></DeferredHomeSection>
+      <SmartIdentitySection />
+      <DeferredHomeSection><EducationalVideos /></DeferredHomeSection>
+      <DeferredHomeSection height={500}><FAQSection /></DeferredHomeSection>
+      <DeferredHomeSection><BlogSection /></DeferredHomeSection>
     </div>
   );
 }
@@ -198,127 +201,6 @@ export function HomePage() {
 /* ================================================================== */
 /*  1. Hero Slider                                                     */
 /* ================================================================== */
-function HeroSlider() {
-  const { navigateTo } = useNavigation();
-  const [current, setCurrent] = useState(0);
-  const [showDialog, setShowDialog] = useState(false);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrent((c) => (c + 1) % heroImages.length);
-    }, 5000);
-    return () => clearInterval(timer);
-  }, []);
-
-  return (
-    <>
-      <div className="relative h-[420px] md:h-[520px] lg:h-[580px] overflow-hidden bg-brand">
-        {/* Slides */}
-        {heroImages.map((img, i) => (
-          <div
-            key={i}
-            className={`absolute inset-0 transition-opacity duration-1000 ${
-              i === current ? 'opacity-100' : 'opacity-0'
-            }`}
-          >
-            <OptimizedImage
-              src={img}
-              alt=""
-              width={1920}
-              height={900}
-              priority={i === 0}
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-l from-brand/80 via-brand/50 to-transparent" />
-          </div>
-        ))}
-
-        {/* Content */}
-        <div className="relative z-10 h-full flex items-center">
-          <div className="container mx-auto px-6">
-            <div className="max-w-lg">
-              <div className="inline-flex items-center gap-2 bg-gold/20 text-gold px-3 py-1.5 rounded-full text-xs font-medium mb-5">
-                <Sparkles className="size-3.5" />
-                <span>پلتفرم معتبر خودروهای منطقه آزاد</span>
-              </div>
-              <h1 className="text-3xl md:text-4xl lg:text-5xl font-bold text-white leading-tight mb-4">
-                معامله‌ای بر پایه
-                <br />
-                <span className="text-gradient">شفافیت و اعتماد</span>
-              </h1>
-              <p className="text-white/60 text-sm md:text-base leading-7 mb-8 max-w-md">
-                آگهی‌های واقعی خودروهای وارداتی و منطقه آزاد را جست‌وجو و بررسی کنید
-              </p>
-
-              <Button onClick={() => navigateTo('buy')} className="bg-gold text-brand hover:bg-gold/90">
-                مشاهده همه آگهی‌ها
-                <ArrowLeft className="size-4" />
-              </Button>
-
-              <p className="mt-8 text-xs text-white/70">آمار سامانه بعد از اتصال گزارش‌گیری واقعی نمایش داده می‌شود.</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Dots */}
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 z-10">
-          {heroImages.map((_, i) => (
-            <button
-              key={i}
-              onClick={() => setCurrent(i)}
-              className={`h-1.5 rounded-full transition-all duration-300 ${
-                i === current ? 'w-8 bg-gold' : 'w-1.5 bg-white/40'
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Sell Type Dialog */}
-      <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="max-w-sm bg-white border-border-light p-0">
-          <DialogHeader className="p-6 pb-0">
-            <DialogTitle className="text-lg font-bold text-text-primary">نوع فروش خود را انتخاب کنید</DialogTitle>
-            <DialogDescription className="text-sm text-text-muted">
-              برای ثبت آگهی، ابتدا نوع حساب خود را مشخص کنید
-            </DialogDescription>
-          </DialogHeader>
-          <div className="p-6 flex flex-col gap-3">
-            <button
-              onClick={() => { setShowDialog(false); navigateTo('account-type', { type: 'personal' }); }}
-              className="flex items-center gap-4 p-4 rounded-xl border border-border-light hover:border-gold/50 hover:bg-gold/5 transition-all group"
-            >
-              <div className="w-12 h-12 rounded-xl bg-brand/5 flex items-center justify-center">
-                <Users className="size-6 text-brand" />
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-semibold text-text-primary">فروشنده شخصی</p>
-                <p className="text-xs text-text-muted mt-0.5">ثبت آگهی خودرو شخصی</p>
-              </div>
-              <ArrowLeft className="size-4 text-text-muted mr-auto group-hover:text-brand transition-colors" />
-            </button>
-            <button
-              onClick={() => { setShowDialog(false); navigateTo('account-type', { type: 'gallery' }); }}
-              className="flex items-center gap-4 p-4 rounded-xl border border-border-light hover:border-gold/50 hover:bg-gold/5 transition-all group"
-            >
-              <div className="w-12 h-12 rounded-xl bg-gold/10 flex items-center justify-center">
-                <Store className="size-6 text-gold-dark" />
-              </div>
-              <div className="text-right">
-                <p className="text-sm font-semibold text-text-primary">نمایشگاه خودرو</p>
-                <p className="text-xs text-text-muted mt-0.5">ثبت آگهی به عنوان نمایشگاه</p>
-              </div>
-              <ArrowLeft className="size-4 text-text-muted mr-auto group-hover:text-brand transition-colors" />
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
-/* ================================================================== */
-/* ---- reusable single-select option row ---- */
 function OptionRow({ label, selected, onClick }: { label: string; selected: boolean; onClick: (v: string) => void }) {
   return (
     <button
@@ -471,7 +353,7 @@ function SmartSearch() {
   ];
 
   return (
-    <div className="relative -mt-8 z-20 container mx-auto px-4 sm:px-6">
+    <div className="relative z-20 container mx-auto px-4 sm:px-6 py-5"><div className="mb-3 flex justify-end"><button type="button" className="text-xs text-brand flex items-center gap-2" onClick={() => navigateTo('buy')}>مشاهده همه آگهی‌ها <ArrowLeft size={14} /></button></div>
       <form
         onSubmit={handleSearch}
         className="bg-white rounded-2xl shadow-premium-lg border border-border-light p-3 sm:p-4"
@@ -608,63 +490,68 @@ function FilterTag({ label, onRemove }: { label: string; onRemove: () => void })
 /* ================================================================== */
 /*  3. Vehicle Brands                                                  */
 /* ================================================================== */
+const referenceBrandNames: Record<string, string> = {
+  'mercedesbenz':'mercedes-benz', 'مرسدسبنز':'mercedes-benz', 'bmw':'bmw', 'بیامو':'bmw',
+  'porsche':'porsche', 'پورشه':'porsche', 'toyota':'toyota', 'تویوتا':'toyota', 'lexus':'lexus', 'لکسوس':'lexus',
+  'hyundai':'hyundai', 'هیوندای':'hyundai', 'kia':'kia', 'کیا':'kia', 'nissan':'nissan', 'نیسان':'nissan',
+  'mitsubishi':'mitsubishi', 'میتسوبیشی':'mitsubishi', 'audi':'audi', 'آئودی':'audi', 'آودی':'audi',
+  'volkswagen':'volkswagen', 'فولکسواگن':'volkswagen', 'volvo':'volvo', 'ولوو':'volvo', 'ford':'ford', 'فورد':'ford',
+  'chevrolet':'chevrolet', 'شورولت':'chevrolet', 'landrover':'land-rover', 'لندروور':'land-rover',
+  'rangerover':'range-rover', 'رنجروور':'range-rover', 'jeep':'jeep', 'جیپ':'jeep', 'maserati':'maserati', 'مازراتی':'maserati',
+};
+function referenceBrandLogo(brand: { name: string; name_fa: string; slug: string }) {
+  for (const name of [brand.name, brand.name_fa, brand.slug]) {
+    const file = referenceBrandNames[name?.toLowerCase().replace(/[\s\u200c-]/g, '')];
+    if (file) return `/images/home-reference/brands/${file}.svg`;
+  }
+  return '';
+}
+
 function BrandsSection() {
   const { navigateTo } = useNavigation();
   const { brands, loading, error, reload } = useCatalogOptions();
-  const { ref, scroll } = useHorizontalScroll();
+  const shownBrands = [...brands].sort((a, b) => Number(Boolean(referenceBrandLogo(b))) - Number(Boolean(referenceBrandLogo(a))));
+  const viewport = useRef<HTMLDivElement>(null);
+  const [paused, setPaused] = useState(false);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!viewport.current) return;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+    observer.observe(viewport.current);
+    return () => observer.disconnect();
+  }, []);
+  const scrollBrands = (direction: number) => {
+    setPaused(true);
+    const rail = viewport.current;
+    if (!rail) return;
+    rail.scrollBy({ left: direction * rail.clientWidth * .75, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
 
   return (
-    <Section>
-      <div className="flex items-center justify-between mb-8">
-        <SectionTitle>برندهای خودرو</SectionTitle>
-        <button
-          onClick={() => navigateTo('brands')}
-          className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors"
-        >
-          مشاهده همه
-          <ArrowLeft className="size-4" />
-        </button>
+    <Section id="home-brands">
+      <div className={referenceStyles.brandHeading}>
+        <h2>برندهای خودرو</h2>
+        <button type="button" onClick={() => navigateTo('brands')} className={referenceStyles.dealerViewAll}>مشاهده همه<ArrowLeft size={16} /></button>
       </div>
-      <div className="relative">
-        <div
-          ref={ref}
-          className="flex gap-2 sm:gap-4 overflow-x-auto scrollbar-hide pb-2"
-        >
-          {loading && <p className="text-sm">در حال دریافت برندها...</p>}
+      <div className={referenceStyles.brandSlider}>
+        <div ref={viewport} dir="ltr" role="region" aria-label="برندهای خودرو" className={referenceStyles.brandViewport}>
+          {loading && <p dir="rtl" className="text-sm">در حال دریافت برندها...</p>}
           {error && <button type="button" onClick={reload} className="text-sm text-destructive">دریافت برندها ناموفق بود؛ تلاش دوباره</button>}
-          {brands.map((brand) => (
-            <button
-              key={brand.id}
-              onClick={() => navigateTo('buy', { brands: [brandLabel(brand)] })}
-              className="flex-shrink-0 w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 bg-white rounded-2xl flex flex-col items-center justify-center gap-2 hover:bg-muted/40 transition-colors"
-            >
-              {brand.logo_url ? <OptimizedImage
-                src={brand.logo_url}
-                alt={brandLabel(brand)}
-                width={96}
-                height={96}
-                sizes="48px"
-                className="w-9 h-9 sm:w-11 sm:h-11 md:w-12 md:h-12 object-contain opacity-80"
-              /> : <span className="text-xl font-bold text-brand">{brandLabel(brand).slice(0, 1)}</span>}
-              <span className="text-[10px] sm:text-[11px] text-text-muted font-medium">
-                {brandLabel(brand)}
-              </span>
-            </button>
-          ))}
+          <div className={referenceStyles.brandMarquee} data-paused={paused || !visible}>
+            {[0, 1].map(group => <div key={group} className={referenceStyles.brandGroup} aria-hidden={group === 1 ? true : undefined}>
+              {shownBrands.map(brand => <button key={brand.id} type="button" dir="rtl" tabIndex={group === 1 ? -1 : undefined}
+                onClick={() => navigateTo('brand-detail', { brandSlug: brand.slug })} className={referenceStyles.brandItem}>
+                {(brand.logo_url || referenceBrandLogo(brand)) ? <OptimizedImage src={brand.logo_url || referenceBrandLogo(brand)} alt="" width={80} height={80} sizes="80px" loading="lazy" /> : <span className={referenceStyles.brandInitial}>{brandLabel(brand).slice(0, 1)}</span>}
+                <span>{brandLabel(brand)}</span>
+              </button>)}
+            </div>)}
+          </div>
         </div>
-        {/* Scroll buttons */}
-        <button
-          onClick={() => scroll('left')}
-          className="absolute -left-3 top-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full shadow-premium flex items-center justify-center hover:shadow-premium-lg transition-shadow z-10"
-        >
-          <ChevronLeft className="size-4 text-text-secondary" />
-        </button>
-        <button
-          onClick={() => scroll('right')}
-          className="absolute -right-3 top-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full shadow-premium flex items-center justify-center hover:shadow-premium-lg transition-shadow z-10"
-        >
-          <ChevronRight className="size-4 text-text-secondary" />
-        </button>
+        {brands.length > 0 && <>
+          <button type="button" onClick={() => scrollBrands(-1)} aria-label="برندهای بعدی" className={`${referenceStyles.brandArrow} ${referenceStyles.dealerNext}`}><ChevronLeft size={16} /></button>
+          <button type="button" onClick={() => scrollBrands(1)} aria-label="برندهای قبلی" className={`${referenceStyles.brandArrow} ${referenceStyles.dealerPrevious}`}><ChevronRight size={16} /></button>
+          <button type="button" onClick={() => setPaused(value => !value)} aria-label={paused ? 'پخش حرکت برندها' : 'توقف حرکت برندها'} aria-pressed={paused} className={referenceStyles.brandPause}>{paused ? <Play size={13} /> : <Pause size={13} />}</button>
+        </>}
       </div>
     </Section>
   );
@@ -677,47 +564,50 @@ function TrustedDealerships() {
   const { navigateTo } = useNavigation();
   const { ref } = useHorizontalScroll();
   const businesses = useHomeBusinesses('agency');
+  const move = (direction: number) => {
+    if (!ref.current) return;
+    const card = ref.current.firstElementChild as HTMLElement | null;
+    const amount = (card?.offsetWidth ?? 300) + 16;
+    ref.current.scrollBy({ left: direction * amount, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  };
 
   return (
-    <Section className="bg-warm-gray">
-      <div className="flex items-center justify-between mb-8">
-        <SectionTitle>نمایندگی‌های معتمد آزاد گذر</SectionTitle>
-        <button
-          onClick={() => navigateTo('dealerships')}
-          className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors"
-        >
-          مشاهده همه
-          <ArrowLeft className="size-4" />
-        </button>
-      </div>
-      <div className="relative">
-        <div ref={ref} className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
-          {businesses.map((dealer) => (
-            <button
-              key={dealer.id}
-              onClick={() => navigateTo('dealership-detail', { businessSlug: dealer.slug })}
-              className="flex-shrink-0 w-64 md:w-72 rounded-xl overflow-hidden bg-white border border-border-light hover-lift group"
-            >
-              <div className="relative h-36 overflow-hidden">
-                {dealer.cover ? <OptimizedImage src={dealer.cover} alt="" width={576} height={288} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" /> : <div className="size-full bg-gradient-to-br from-brand to-brand-light" />}
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
-                <div className="absolute top-2.5 left-2.5 bg-gold text-brand text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-medium"><ShieldCheck className="size-3" />تایید شده</div>
-                <div className="absolute bottom-2.5 right-2.5 left-2.5">
-                  <p className="text-sm font-bold text-white">{dealer.name}</p>
+    <Section id="home-dealerships">
+      <div className={referenceStyles.dealers}>
+        <div className={referenceStyles.dealerHeading}>
+          <div>
+            <span className={referenceStyles.dealerAccent} aria-hidden="true" />
+            <h2>نمایندگی‌های آزاد گذر</h2>
+            <p>نمایندگی‌های منتخب و معتبر برای خرید مطمئن خودرو</p>
+          </div>
+          <button type="button" onClick={() => navigateTo('dealerships')} className={referenceStyles.dealerViewAll}>
+            مشاهده همه <ArrowLeft size={16} />
+          </button>
+        </div>
+        <div className={referenceStyles.dealerSlider}>
+          <div ref={ref} className={referenceStyles.dealerTrack}>
+            {businesses.map((dealer) => (
+              <button type="button" key={dealer.id}
+                onClick={() => navigateTo('dealership-detail', { businessSlug: dealer.slug })}
+                className={referenceStyles.dealerCard}>
+                <div className={referenceStyles.dealerImage}>
+                  {dealer.cover ? <OptimizedImage src={dealer.cover} alt="" width={576} height={352} loading="lazy" sizes="(min-width: 1024px) 25vw, (min-width: 640px) 50vw, 80vw" /> : <div className={referenceStyles.dealerPlaceholder}><Car size={48} strokeWidth={1} /></div>}
+                  {dealer.verification_status === 'verified' && <span className={referenceStyles.dealerVerified}><ShieldCheck size={13} />تایید شده</span>}
                 </div>
-              </div>
-              <div className="p-3 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-xs text-text-muted">
-                  <MapPin className="size-3" />
-                  <span>{dealer.city}</span>
+                <div className={referenceStyles.dealerDetails}>
+                  <h3>{dealer.name}</h3>
+                  <div className={referenceStyles.dealerMeta}>
+                    <span><MapPin size={13} />{dealer.city}</span>
+                    <span className={referenceStyles.dealerCount}><Car size={13} />{toPersianNumber(dealer.listing_count)} خودرو<ArrowLeft size={13} /></span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1 text-xs text-gold-dark">
-                  <Car className="size-3 text-gold" />
-                  <span className="font-medium">{toPersianNumber(dealer.listing_count)} خودرو</span>
-                </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            ))}
+          </div>
+          {businesses.length > 0 && <>
+            <button type="button" onClick={() => move(-1)} aria-label="نمایندگی‌های بعدی" className={`${referenceStyles.dealerArrow} ${referenceStyles.dealerNext}`}><ChevronLeft size={18} /></button>
+            <button type="button" onClick={() => move(1)} aria-label="نمایندگی‌های قبلی" className={`${referenceStyles.dealerArrow} ${referenceStyles.dealerPrevious}`}><ChevronRight size={18} /></button>
+          </>}
         </div>
       </div>
     </Section>
@@ -730,89 +620,29 @@ function TrustedDealerships() {
 function BudgetSection() {
   const { navigateTo } = useNavigation();
   const budgetCategories = [
-    { label: 'خودروهای تا ۷ میلیارد', max: 7_000_000_000, image: budgetImages[0] },
-    { label: '۷ تا ۱۵ میلیارد', min: 7_000_000_000, max: 15_000_000_000, image: budgetImages[1] },
-    { label: '۱۵ تا ۳۰ میلیارد', min: 15_000_000_000, max: 30_000_000_000, image: budgetImages[2] },
-    { label: 'بالای ۳۰ میلیارد', min: 30_000_000_000, image: budgetImages[3] },
+    { label: '۳ تا ۷ میلیارد', min: 3_000_000_000, max: 7_000_000_000, image: 'budget-3-to-7-billion' },
+    { label: '۷ تا ۱۵ میلیارد', min: 7_000_000_000, max: 15_000_000_000, image: 'budget-7-to-15-billion' },
+    { label: '۱۵ تا ۳۰ میلیارد', min: 15_000_000_000, max: 30_000_000_000, image: 'budget-15-to-30-billion' },
+    { label: 'بالای ۳۰ میلیارد', min: 30_000_000_000, max: undefined, image: 'budget-above-30-billion-transparent' },
   ];
-
-  return (
-    <Section>
-      <SectionTitle subtitle="خودروهای لوکس بر اساس بودجه شما">خودروهای لوکس بر اساس بودجه</SectionTitle>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {budgetCategories.map((cat, i) => (
-          <button
-            key={i}
-            onClick={() => navigateTo('buy', { minPrice: cat.min, maxPrice: cat.max })}
-            className="relative h-52 md:h-64 rounded-xl overflow-hidden group cursor-pointer"
-          >
-            <OptimizedImage src={cat.image} alt="" width={384} height={512} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-            <div className="absolute inset-0 bg-gradient-to-t from-brand/80 via-brand/30 to-transparent" />
-            <div className="absolute bottom-0 right-0 left-0 p-4">
-              <p className="text-sm md:text-base font-bold text-white">{cat.label}</p>
-              <p className="text-xs text-white/60 mt-1 flex items-center gap-1">
-                مشاهده خودروها
-                <ArrowLeft className="size-3" />
-              </p>
-            </div>
-          </button>
-        ))}
-      </div>
-    </Section>
-  );
+  return <Section className={premiumStyles.budgetSection} id="budget-categories">
+    <div className={premiumStyles.budgetHeading}><h2>خودروهای لوکس بر اساس بودجه</h2><p>خودروهای لوکس بر اساس بودجه شما</p></div>
+    <div className={premiumStyles.budgetGrid}>{budgetCategories.map((category) => <button key={category.image} className={referenceStyles.budgetCard} type="button" aria-label={`مشاهده خودروهای ${category.label}`} onClick={() => navigateTo('buy', { minPrice: category.min, maxPrice: category.max })}>
+      <OptimizedImage src={`/images/home-reference/${category.image}.webp`} alt={category.label} width={1100} height={620} sizes="(max-width: 1023px) 50vw, 25vw" />
+    </button>)}</div>
+  </Section>;
 }
 
-/* ================================================================== */
-/*  6. Instant Sale Section                                             */
-/* ================================================================== */
 function InstantSaleSection() {
   const { navigateTo } = useNavigation();
-  const { ref, scroll } = useHorizontalScroll();
-  const { listings, isLoading } = useHomeListings('instant');
-
-  return (
-    <Section className="bg-warm-gray">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h2 className="text-xl md:text-2xl font-bold text-text-primary flex items-center gap-2">
-            <Zap className="size-5 text-red-500" />
-            فروش فوری
-            <span className="text-sm font-normal text-text-muted mr-2">| فرصتی محدود</span>
-          </h2>
-        </div>
-        <button
-          onClick={() => navigateTo('instant-sale')}
-          className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors"
-        >
-          مشاهده همه
-          <ArrowLeft className="size-4" />
-        </button>
-      </div>
-      <div className="relative">
-        <div ref={ref} className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
-          {isLoading && <div className="w-full py-10 flex items-center justify-center"><Loader2 className="size-7 animate-spin text-gold-dark" /></div>}
-          {!isLoading && listings.length === 0 && <p className="w-full py-10 text-center text-sm text-text-muted">فعلاً آگهی فروش فوری فعالی وجود ندارد.</p>}
-          {listings.map((listing) => (
-            <div key={listing.id} className="flex-shrink-0 w-72">
-              <PublicListingCard listing={listing} emphasis="instant" compact />
-            </div>
-          ))}
-        </div>
-        <button
-          onClick={() => scroll('left')}
-          className="absolute -left-3 top-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full shadow-premium flex items-center justify-center hover:shadow-premium-lg transition-shadow z-10"
-        >
-          <ChevronLeft className="size-4 text-text-secondary" />
-        </button>
-        <button
-          onClick={() => scroll('right')}
-          className="absolute -right-3 top-1/2 -translate-y-1/2 w-8 h-8 bg-white rounded-full shadow-premium flex items-center justify-center hover:shadow-premium-lg transition-shadow z-10"
-        >
-          <ChevronRight className="size-4 text-text-secondary" />
-        </button>
-      </div>
-    </Section>
-  );
+  const { listings, isLoading, error, reload } = useHomeListings('instant');
+  return <Section className="bg-[#f8f7f3]" id="instant-listings-home">
+    <div className="flex items-center justify-between gap-4 mb-7">
+      <div className="flex items-center gap-3 flex-wrap"><h2 className="text-lg md:text-2xl font-bold text-brand flex items-center gap-2"><Zap className="size-5 text-[#a58a60]" />فروش فوری</h2><span className="text-xs md:text-sm text-text-muted">فرصتی محدود</span></div>
+      <button onClick={() => navigateTo('instant-sale')} className="shrink-0 text-xs md:text-sm text-[#9c8055] flex items-center gap-2">مشاهده همه<ArrowLeft className="size-4" /></button>
+    </div>
+    <ListingRail listings={listings} loading={isLoading} error={error} onRetry={reload} kind="instant" />
+  </Section>;
 }
 
 /* ================================================================== */
@@ -926,49 +756,7 @@ function SpecialOffersSection() {
 /*  9. Body Styles                                                      */
 /* ================================================================== */
 function BodyStylesSection() {
-  const { navigateTo } = useNavigation();
-  const { bodyTypes, loading, error, reload } = useCatalogOptions();
-  const { ref, scroll } = useHorizontalScroll();
-  const mainBodyTypes = bodyTypes.slice(0, 6);
-
-  return (
-    <Section>
-      <div className="flex items-center justify-between mb-8">
-        <SectionTitle>نوع بدنه خودرو</SectionTitle>
-        <button onClick={() => navigateTo('buy')} className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors">
-          مشاهده همه
-          <ArrowLeft className="size-4" />
-        </button>
-      </div>
-      <div className="relative">
-        <div ref={ref} className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
-          {loading && <p className="text-sm">در حال دریافت انواع بدنه...</p>}
-          {error && <button type="button" onClick={reload} className="text-sm text-destructive">دریافت انواع بدنه ناموفق بود؛ تلاش دوباره</button>}
-          {mainBodyTypes.map((type) => (
-            <button
-              key={type}
-              onClick={() => navigateTo('buy', { bodyType: type })}
-              className="flex-shrink-0 w-40 md:w-48 rounded-xl overflow-hidden bg-white border border-border-light hover-lift group"
-            >
-              <div className="relative h-28 overflow-hidden">
-                <OptimizedImage
-                  src={bodyTypeImages[type] || ''}
-                  alt={type}
-                  width={384}
-                  height={224}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-brand/70 to-transparent" />
-                <div className="absolute bottom-2.5 right-3">
-                  <p className="text-sm font-bold text-white">{type}</p>
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-    </Section>
-  );
+  return <BodyTypeRail />;
 }
 
 /* ================================================================== */
@@ -976,29 +764,14 @@ function BodyStylesSection() {
 /* ================================================================== */
 function LatestListingsSection() {
   const { navigateTo } = useNavigation();
-  const { listings, isLoading } = useHomeListings('latest');
-
-  return (
-    <Section className="bg-warm-gray">
-      <div className="flex items-center justify-between mb-8">
-        <SectionTitle>تازه‌ترین خودروهای ثبت شده</SectionTitle>
-        <button
-          onClick={() => navigateTo('buy')}
-          className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors"
-        >
-          مشاهده همه
-          <ArrowLeft className="size-4" />
-        </button>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {isLoading && <div className="sm:col-span-2 lg:col-span-3 py-10 flex items-center justify-center"><Loader2 className="size-7 animate-spin text-gold-dark" /></div>}
-        {!isLoading && listings.length === 0 && <p className="sm:col-span-2 lg:col-span-3 py-10 text-center text-sm text-text-muted">هنوز آگهی عادی فعالی ثبت نشده است.</p>}
-        {listings.map((listing) => (
-          <PublicListingCard key={listing.id} listing={listing} compact />
-        ))}
-      </div>
-    </Section>
-  );
+  const { listings, isLoading, error, reload } = useHomeListings('latest');
+  return <Section className="bg-[#f8f7f3]" id="latest-listings-home">
+    <div className="flex items-center justify-between gap-4 mb-7">
+      <div className="flex items-center gap-3 flex-wrap"><h2 className="text-lg md:text-2xl font-bold text-brand flex items-center gap-2">تازه‌ترین خودروهای ثبت‌شده</h2></div>
+      <button onClick={() => navigateTo('buy')} className="shrink-0 text-xs md:text-sm text-[#9c8055] flex items-center gap-2">مشاهده همه<ArrowLeft className="size-4" /></button>
+    </div>
+    <ListingRail listings={listings} loading={isLoading} error={error} onRetry={reload} kind="latest" />
+  </Section>;
 }
 
 /* ================================================================== */
@@ -1006,52 +779,54 @@ function LatestListingsSection() {
 /* ================================================================== */
 function EducationalVideos() {
   const { navigateTo } = useNavigation();
-  const { ref, scroll } = useHorizontalScroll();
-  const { data, loading, error, reload } = useContentPage<EducationalVideo>('videos', { pageSize: 6 });
+  const { ref } = useHorizontalScroll();
+  const { data, loading, error, reload } = useContentPage<EducationalVideoSummary>('videos', { pageSize: 6 });
 
   return (
-    <Section>
-      <div className="flex items-center justify-between mb-8">
-        <SectionTitle>ویدیوهای آموزشی</SectionTitle>
+    <Section id="home-videos">
+      <div className={referenceStyles.videoHeading}>
+        <h2>ویدیوهای آموزشی</h2>
         <button
+          type="button"
           onClick={() => navigateTo('videos')}
-          className="text-sm text-gold-dark hover:text-gold font-medium flex items-center gap-1 transition-colors"
+          className={referenceStyles.dealerViewAll}
         >
           مشاهده همه
           <ArrowLeft className="size-4" />
         </button>
       </div>
       <div className="relative">
-        <div ref={ref} className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
+        <div ref={ref} className={referenceStyles.videoTrack}>
           {loading && <p role="status" className="py-6 text-sm">در حال دریافت ویدیوها...</p>}
           {error && <button type="button" onClick={reload} className="py-6 text-sm text-destructive">دریافت ویدیوها ناموفق بود؛ تلاش دوباره</button>}
           {!loading && !error && !data?.results.length && <p className="py-6 text-sm text-text-muted">ویدیوی منتشرشده‌ای وجود ندارد.</p>}
           {data?.results.map((video) => (
             <button
+              type="button"
               key={video.id}
               onClick={() => navigateTo('video-detail', { videoSlug: video.slug })}
-              className="flex-shrink-0 w-64 md:w-72 rounded-xl overflow-hidden bg-white border border-border-light hover-lift group"
+              className={referenceStyles.videoCard}
             >
-              <div className="relative h-40 overflow-hidden">
+              <div className={referenceStyles.videoImage}>
                 {video.thumbnail_url && <OptimizedImage
                   src={contentImageUrl(video.thumbnail_url)}
                   alt={video.title}
                   width={576}
                   height={320}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  loading="lazy"
+                  sizes="(min-width: 1024px) 25vw, 50vw"
+                  className="w-full h-full object-cover"
                 />}
-                <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className={referenceStyles.videoPlay}>
                   <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center">
                     <Play className="size-5 text-brand mr-[-2px]" />
                   </div>
                 </div>
-                <div className="absolute bottom-2 left-2 bg-brand/90 text-white text-[11px] px-2 py-0.5 rounded-md">
-                  {video.duration}
-                </div>
+                {video.duration && <span className={referenceStyles.videoDuration}>{toPersianNumber(video.duration)}</span>}
               </div>
-              <div className="p-3.5">
-                <p className="text-sm font-semibold text-text-primary line-clamp-2 leading-6">{video.title}</p>
-                <div className="flex items-center gap-2 mt-2 text-xs text-text-muted">
+              <div className={referenceStyles.videoDetails}>
+                <h3>{video.title}</h3>
+                <div className={referenceStyles.videoMeta}>
                   <span>{video.category_label}</span>
                   <span>•</span>
                   <span>{toPersianNumber(video.view_count)} بازدید</span>
@@ -1108,7 +883,7 @@ function FAQSection() {
 /* ================================================================== */
 function BlogSection() {
   const { navigateTo } = useNavigation();
-  const { data, loading, error, reload } = useContentPage<Article>('articles', { pageSize: 3 });
+  const { data, loading, error, reload } = useContentPage<ArticleSummary>('articles', { pageSize: 3 });
 
   return (
     <Section>

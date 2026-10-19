@@ -1,4 +1,5 @@
 'use client';
+import { NotificationPanel } from './ActivityPanels';
 
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
@@ -51,7 +52,7 @@ export function DashboardHeader({
           <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>
         </div>
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
+      <div className="flex shrink-0 flex-wrap gap-2"><NotificationPanel />{actions}</div>
     </div>
   );
 }

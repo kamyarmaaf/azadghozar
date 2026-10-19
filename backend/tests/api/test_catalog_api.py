@@ -19,6 +19,14 @@ from apps.catalog.models import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_catalog(db):
+    """Catalog API cases build their own brands, independently of seed migrations."""
+    VehicleTrim.objects.all().delete()
+    VehicleModel.objects.all().delete()
+    Brand.objects.all().delete()
+
+
 @pytest.mark.api
 @pytest.mark.django_db
 def test_body_types_are_public_and_staff_can_manage_them(api_client, staff_user):
@@ -1076,3 +1084,166 @@ def test_buyer_cannot_publish_vehicle_listing(
 
     assert response.status_code == 400
     assert VehicleListing.objects.count() == 0
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_moderation_details_rejection_publication_and_notifications(
+    api_client, buyer_user, staff_user
+):
+    from apps.operations.models import Notification
+
+    listing = create_active_listing(
+        buyer_user, status=VehicleListing.Status.PENDING, published_at=None,
+        price=123456789, description="Saved vehicle description",
+    )
+    VehicleListingImage.objects.create(listing=listing, file="listings/review/photo.webp")
+    detail_url = reverse("catalog:vehicle-listing-detail", args=[listing.pk])
+    reject_url = reverse("catalog:vehicle-listing-reject", args=[listing.pk])
+    approve_url = reverse("catalog:vehicle-listing-approve", args=[listing.pk])
+    assert api_client.get(detail_url).status_code == 404
+    api_client.force_authenticate(user=buyer_user)
+    assert api_client.post(approve_url, {}, format="json").status_code == 403
+    assert api_client.post(reject_url, {"reason": "Needs correction"}, format="json").status_code == 403
+    api_client.force_authenticate(user=staff_user)
+    detail = api_client.get(detail_url)
+    assert detail.status_code == 200
+    assert detail.data["id"] == listing.pk
+    assert detail.data["owner_name"] == buyer_user.display_name
+    assert int(detail.data["price"]) == 123456789
+    assert detail.data["description"] == listing.description
+    assert len(detail.data["image_files"]) == 1
+    for reason in (None, [], {}, 123456, "short"[:3], "x" * 2001):
+        assert api_client.post(reject_url, {"reason": reason}, format="json").status_code == 400
+    assert not Notification.objects.filter(user=buyer_user).exists()
+    reason = "Please correct the vehicle photos"
+    rejected = api_client.post(reject_url, {"reason": reason}, format="json")
+    assert rejected.status_code == 200
+    assert rejected.data["rejection_reason"] == reason
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    assert api_client.post(approve_url, {}, format="json").status_code == 400
+    assert api_client.post(reject_url, {"reason": reason}, format="json").status_code == 400
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    api_client.force_authenticate(user=None)
+    assert api_client.get(detail_url).status_code == 404
+    api_client.force_authenticate(user=buyer_user)
+    assert api_client.get(detail_url).data["rejection_reason"] == reason
+    # Re-submission puts the listing back into the review queue.
+    listing.refresh_from_db()
+    listing.status = VehicleListing.Status.PENDING
+    listing.save(update_fields=["status"])
+    before = Notification.objects.filter(user=buyer_user).count()
+    api_client.force_authenticate(user=staff_user)
+    approved = api_client.post(approve_url, {"campaign": "instant"}, format="json")
+    assert approved.status_code == 200
+    assert approved.data["rejection_reason"] == ""
+    assert approved.data["is_instant_sale"] is True
+    assert Notification.objects.filter(user=buyer_user).count() == before + 1
+    assert api_client.post(approve_url, {}, format="json").status_code == 400
+    api_client.force_authenticate(user=None)
+    assert api_client.get(detail_url).status_code == 200
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_listing_submission_retry_reuses_saved_listing(api_client, buyer_user, settings, tmp_path):
+    from uuid import uuid4
+    settings.MEDIA_ROOT = tmp_path
+    buyer_user.role = User.Role.SELLER
+    buyer_user.save(update_fields=["role"])
+    api_client.force_authenticate(buyer_user)
+    url = reverse("catalog:vehicle-listing-list")
+    key = str(uuid4())
+    first = api_client.post(url, listing_payload(), format="multipart", HTTP_IDEMPOTENCY_KEY=key)
+    assert first.status_code == 201
+    retry = api_client.post(url, listing_payload(), format="multipart", HTTP_IDEMPOTENCY_KEY=key)
+    assert retry.status_code == 200
+    assert retry.data["id"] == first.data["id"]
+    assert VehicleListing.objects.filter(owner=buyer_user).count() == 1
+    assert VehicleListingImage.objects.filter(listing_id=first.data["id"]).count() == 5
+    assert api_client.post(url, listing_payload(), format="multipart", HTTP_IDEMPOTENCY_KEY="invalid").status_code == 400
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_rejected_listing_reorders_clears_fields_and_replaces_all_images(api_client, buyer_user, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    buyer_user.role = User.Role.SELLER
+    buyer_user.save(update_fields=["role"])
+    api_client.force_authenticate(buyer_user)
+    created = api_client.post(reverse("catalog:vehicle-listing-list"), listing_payload(), format="multipart")
+    listing = VehicleListing.objects.get(pk=created.data["id"])
+    listing.status = "rejected"
+    listing.rejection_reason = "Correct photos"
+    listing.save(update_fields=["status", "rejection_reason"])
+    url = reverse("catalog:vehicle-listing-detail", args=[listing.pk])
+    old_ids = list(listing.images.values_list("id", flat=True))
+    reordered = list(reversed(old_ids))
+    response = api_client.patch(url, {
+        "retained_image_ids": reordered, "trim_name": "", "engine_description": "",
+        "description": "", "insurance_months": "", "plate_type": "national", "free_zone": "",
+    }, format="multipart")
+    assert response.status_code == 200
+    listing.refresh_from_db()
+    assert listing.status == "pending" and listing.rejection_reason == ""
+    assert listing.trim_name == listing.engine_description == listing.description == listing.free_zone == ""
+    assert listing.insurance_months is None
+    assert list(listing.images.values_list("id", flat=True)) == reordered
+    replaced = api_client.patch(url, {"clear_existing_images": True, "images": listing_payload()["images"]}, format="multipart")
+    assert replaced.status_code == 200
+    assert listing.images.count() == 5
+    assert not listing.images.filter(id__in=old_ids).exists()
+    assert list(listing.images.values_list("sort_order", flat=True)) == list(range(5))
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_bad_upload_does_not_create_partial_listing(api_client, buyer_user, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    buyer_user.role = User.Role.SELLER
+    buyer_user.save(update_fields=["role"])
+    api_client.force_authenticate(buyer_user)
+    payload = listing_payload()
+    payload["images"][-1] = SimpleUploadedFile("broken.png", b"invalid image", content_type="image/png")
+    response = api_client.post(reverse("catalog:vehicle-listing-list"), payload, format="multipart")
+    assert response.status_code == 400
+    assert not VehicleListing.objects.filter(owner=buyer_user).exists()
+    assert not VehicleListingImage.objects.exists()
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_search_combines_words_and_price_sort_puts_unknown_prices_last(api_client, buyer_user):
+    cheap = create_active_listing(buyer_user, price=100, brand_name="Toyota", model_name="Camry")
+    expensive = create_active_listing(buyer_user, price=200, brand_name="Toyota", model_name="Camry")
+    unknown = create_active_listing(buyer_user, price=None, price_type="contact", brand_name="Toyota", model_name="Camry")
+    create_active_listing(buyer_user, brand_name="Toyota", model_name="Corolla")
+    url = reverse("catalog:vehicle-listing-list")
+    for order, expected in (("cheapest", [cheap.pk, expensive.pk, unknown.pk]),
+                            ("priciest", [expensive.pk, cheap.pk, unknown.pk])):
+        response = api_client.get(url, {"q": "Toyota Camry", "ordering": order, "summary": "true"})
+        assert response.status_code == 200
+        assert [row["id"] for row in response.data["results"]] == expected
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("query", [
+    {"price_min": "-1"}, {"mileage_max": "bad"}, {"year_min": "2024.5"},
+    {"price_max": "9" * 30}, {"year_min": "2025", "year_max": "2020"},
+    {"price_min": "200", "price_max": "100"}, {"is_inspected": "maybe"},
+])
+def test_invalid_filter_values_return_validation_errors(api_client, query):
+    response = api_client.get(reverse("catalog:vehicle-listing-list"), query)
+    assert response.status_code == 400
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_inspection_filter_is_optional_and_composes_with_ranges(api_client, buyer_user):
+    checked = create_active_listing(buyer_user, is_inspected=True, mileage=1000, price=200, production_year=2024)
+    plain = create_active_listing(buyer_user, is_inspected=False, mileage=2000, price=300, production_year=2023)
+    url = reverse("catalog:vehicle-listing-list")
+    response = api_client.get(url, {"price_min": 200, "price_max": 300, "year_min": 2023, "year_max": 2024})
+    assert {row["id"] for row in response.data["results"]} == {checked.pk, plain.pk}
+    filtered = api_client.get(url, {"is_inspected": "true", "mileage_max": 1500, "price_min": 200})
+    assert [row["id"] for row in filtered.data["results"]] == [checked.pk]

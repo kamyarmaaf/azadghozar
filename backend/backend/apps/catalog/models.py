@@ -375,6 +375,7 @@ class VehicleListing(TimestampedModel):
     description = models.TextField(blank=True)
     price_type = models.CharField(max_length=16, choices=PriceType.choices)
     price = models.PositiveBigIntegerField(null=True, blank=True)
+    original_price = models.PositiveBigIntegerField(null=True, blank=True)
     trade_possible = models.BooleanField(default=False)
     is_instant_sale = models.BooleanField(default=False)
     is_special_sale = models.BooleanField(default=False)

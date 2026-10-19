@@ -1,5 +1,7 @@
 import {
   API_BASE_URL,
+  ApiError,
+  getAuthSessionVersion,
   apiRequest,
   clearAuthTokens,
   resolveMediaUrl,
@@ -238,7 +240,10 @@ function mapRoleChange(item: BackendRoleChangeRequest): RoleChangeRequest {
   };
 }
 
-function persistAuth(response: AuthResponse): AuthUser {
+function persistAuth(response: AuthResponse, version: string): AuthUser {
+  if (getAuthSessionVersion() !== version) {
+    throw new ApiError("نشست تغییر کرده است؛ دوباره وارد شوید.", 409, null);
+  }
   saveAuthTokens({ access: response.access, refresh: response.refresh });
   return mapUser(response.user);
 }
@@ -269,6 +274,7 @@ export async function verifySignupOtp(
   phoneNumber: string,
   otp: string,
 ): Promise<AuthUser> {
+  const version = getAuthSessionVersion();
   const response = await apiRequest<AuthResponse>(
     "/auth/signup/verify-otp/",
     {
@@ -276,7 +282,7 @@ export async function verifySignupOtp(
       body: JSON.stringify({ phone_number: phoneNumber, otp }),
     },
   );
-  return persistAuth(response);
+  return persistAuth(response, version);
 }
 
 export async function completeSignup(
@@ -311,24 +317,27 @@ export async function passwordLogin(
   identifier: string,
   password: string,
 ): Promise<AuthUser> {
+  const version = getAuthSessionVersion();
   const response = await apiRequest<AuthResponse>("/auth/login/password/", {
     method: "POST",
     body: JSON.stringify({ identifier, password }),
   });
-  return persistAuth(response);
+  return persistAuth(response, version);
 }
 
-export async function requestLoginOtp(phoneNumber: string): Promise<void> {
-  await apiRequest("/auth/login/request-otp/", {
+export async function requestLoginOtp(phoneNumber: string): Promise<{ resendIn: number }> {
+  const result = await apiRequest<{ resend_in: number }>("/auth/login/request-otp/", {
     method: "POST",
     body: JSON.stringify({ phone_number: phoneNumber }),
   });
+  return { resendIn: result.resend_in };
 }
 
 export async function verifyLoginOtp(
   phoneNumber: string,
   otp: string,
 ): Promise<AuthUser> {
+  const version = getAuthSessionVersion();
   const response = await apiRequest<AuthResponse>(
     "/auth/login/verify-otp/",
     {
@@ -336,7 +345,7 @@ export async function verifyLoginOtp(
       body: JSON.stringify({ phone_number: phoneNumber, otp }),
     },
   );
-  return persistAuth(response);
+  return persistAuth(response, version);
 }
 
 export async function requestPasswordResetOtp(
@@ -513,7 +522,7 @@ export async function createRoleChange(input: {
 export async function fetchPendingRoleChanges(input: {
   nextUrl?: string;
   signal?: AbortSignal;
-} = {}): Promise<{ requests: RoleChangeRequest[]; next: string | null }> {
+} = {}): Promise<{ requests: RoleChangeRequest[]; next: string | null; previous: string | null }> {
   let path = "/auth/role-changes/pending/";
   if (input.nextUrl) {
     const apiUrl = new URL(API_BASE_URL);
@@ -527,8 +536,9 @@ export async function fetchPendingRoleChanges(input: {
   const response = await apiRequest<{
     requests: BackendRoleChangeRequest[];
     next: string | null;
+    previous: string | null;
   }>(path, { authenticated: true, signal: input.signal });
-  return { requests: response.requests.map(mapRoleChange), next: response.next };
+  return { requests: response.requests.map(mapRoleChange), next: response.next, previous: response.previous ?? null };
 }
 
 export async function reviewRoleChange(
@@ -549,4 +559,29 @@ export async function reviewRoleChange(
 
 export function clearSession(): void {
   clearAuthTokens();
+}
+
+
+export interface ReferralPointsPage {
+  next: string | null;
+  previous: string | null;
+  balance: number;
+  referral_count: number;
+  inviter_points: number;
+  invitee_points: number;
+  redemption_enabled: boolean;
+  results: { id: number; points: number; reason: 'inviter' | 'invitee'; reason_label: string; created_at: string }[];
+}
+
+export function fetchReferralPointsPage(pageUrl?: string | null, signal?: AbortSignal): Promise<ReferralPointsPage> {
+  let path = '/auth/referrals/points/';
+  if (pageUrl) {
+    const base = new URL(API_BASE_URL);
+    const cursor = new URL(pageUrl, base);
+    if (cursor.origin !== base.origin || cursor.pathname !== `${base.pathname.replace(/\/$/, '')}${path}`) {
+      throw new Error('نشانی تاریخچه امتیاز نامعتبر است.');
+    }
+    path += cursor.search;
+  }
+  return apiRequest<ReferralPointsPage>(path, { authenticated: true, signal, cache: 'no-store' });
 }

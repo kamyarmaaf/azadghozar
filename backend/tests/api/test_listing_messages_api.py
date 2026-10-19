@@ -78,3 +78,59 @@ def test_messages_respect_listing_status_contact_choice_and_ownership(api_client
     listing.save(update_fields=["status"])
     assert api_client.post(endpoint, {"listing_id": listing.pk}, format="json").status_code == 200
     assert api_client.post(messages_url, {"text": "متشکرم"}, format="json").status_code == 201
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_retry_key_saves_one_message_and_one_broadcast(api_client, buyer_user, django_capture_on_commit_callbacks):
+    from uuid import uuid4
+
+    owner = other_user("+989129999881")
+    listing = create_active_listing(owner)
+    api_client.force_authenticate(buyer_user)
+    opened = api_client.post(reverse("catalog:listing-conversation-list"), {"listing_id": listing.pk})
+    url = reverse("catalog:listing-conversation-messages", args=[opened.data["id"]])
+    payload = {"text": "Retry this message", "client_message_id": str(uuid4())}
+    with django_capture_on_commit_callbacks() as callbacks:
+        first = api_client.post(url, payload, format="json")
+        replay = api_client.post(url, payload, format="json")
+    assert first.status_code == 201
+    assert replay.status_code == 200
+    assert first.data["id"] == replay.data["id"]
+    assert len(callbacks) == 1
+    assert ListingMessage.objects.count() == 1
+    assert api_client.post(url, {**payload, "text": "Different text"}, format="json").status_code == 409
+    assert ListingMessage.objects.count() == 1
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_read_receipts_are_private_and_stop_at_displayed_message(api_client, buyer_user):
+    owner = other_user("+989129999882")
+    stranger = other_user("+989129999883")
+    listing = create_active_listing(owner)
+    api_client.force_authenticate(buyer_user)
+    endpoint = reverse("catalog:listing-conversation-list")
+    conversation = api_client.post(endpoint, {"listing_id": listing.pk}).data
+    messages_url = reverse("catalog:listing-conversation-messages", args=[conversation["id"]])
+    read_url = reverse("catalog:listing-conversation-read", args=[conversation["id"]])
+    first = api_client.post(messages_url, {"text": "First"}, format="json").data
+    second = api_client.post(messages_url, {"text": "Second"}, format="json").data
+    assert api_client.get(endpoint).data["results"][0]["unread_count"] == 0
+    api_client.force_authenticate(stranger)
+    assert api_client.post(read_url, {"up_to_message_id": first["id"]}, format="json").status_code == 404
+    api_client.force_authenticate(owner)
+    assert api_client.get(endpoint).data["results"][0]["unread_count"] == 2
+    assert api_client.post(read_url, {"up_to_message_id": 99999999}, format="json").status_code == 400
+    assert api_client.post(read_url, {"up_to_message_id": first["id"]}, format="json").status_code == 200
+    assert api_client.get(endpoint).data["results"][0]["unread_count"] == 1
+    assert ListingMessage.objects.get(pk=first["id"]).read_at is not None
+    assert ListingMessage.objects.get(pk=second["id"]).read_at is None
+    reply = api_client.post(messages_url, {"text": "Reply"}, format="json").data
+    api_client.force_authenticate(buyer_user)
+    assert api_client.get(endpoint).data["results"][0]["unread_count"] == 1
+    reopened = api_client.post(endpoint, {"listing_id": listing.pk})
+    assert reopened.data["unread_count"] == 1
+    assert api_client.post(read_url, {"up_to_message_id": reply["id"]}, format="json").status_code == 200
+    assert ListingMessage.objects.get(pk=second["id"]).read_at is None
+    assert ListingMessage.objects.get(pk=reply["id"]).read_at is not None

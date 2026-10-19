@@ -1,7 +1,7 @@
 """Private listing conversations between an interested user and the listing owner."""
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, status
@@ -14,7 +14,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.viewsets import GenericViewSet
 
 from apps.catalog.models import ListingConversation, ListingMessage, VehicleListing
-from apps.catalog.realtime import broadcast_listing_message
+from apps.catalog.realtime import broadcast_listing_message, broadcast_listing_read
 
 
 class ConversationPagination(PageNumberPagination):
@@ -31,6 +31,7 @@ class MessagePagination(PageNumberPagination):
 
 class ConversationSerializer(serializers.ModelSerializer):
     other_party_name = serializers.SerializerMethodField()
+    unread_count = serializers.IntegerField(read_only=True, default=0)
     listing_id = serializers.IntegerField(read_only=True, allow_null=True)
     buyer_id = serializers.IntegerField(read_only=True)
     owner_id = serializers.IntegerField(read_only=True)
@@ -39,7 +40,7 @@ class ConversationSerializer(serializers.ModelSerializer):
         model = ListingConversation
         fields = (
             "id", "listing_id", "listing_title", "buyer_id", "owner_id",
-            "other_party_name", "last_message_text", "last_message_at", "created_at",
+            "other_party_name", "unread_count", "last_message_text", "last_message_at", "created_at",
         )
 
     def get_other_party_name(self, conversation):
@@ -55,7 +56,7 @@ class MessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ListingMessage
-        fields = ("id", "sender_id", "text", "created_at")
+        fields = ("id", "sender_id", "text", "created_at", "read_at", "client_message_id")
         read_only_fields = fields
 
 
@@ -65,6 +66,11 @@ class StartConversationSerializer(serializers.Serializer):
 
 class SendMessageSerializer(serializers.Serializer):
     text = serializers.CharField(max_length=2000, allow_blank=False, trim_whitespace=True)
+    client_message_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ReadMessagesSerializer(serializers.Serializer):
+    up_to_message_id = serializers.IntegerField(min_value=1)
 
 
 class ListingConversationViewSet(GenericViewSet):
@@ -87,7 +93,9 @@ class ListingConversationViewSet(GenericViewSet):
         user = self.request.user
         return ListingConversation.objects.filter(
             Q(buyer=user) | Q(owner=user)
-        ).select_related("buyer", "owner", "listing").order_by("-last_message_at", "-id")
+        ).select_related("buyer", "owner", "listing").annotate(
+            unread_count=Count("messages", filter=Q(messages__read_at__isnull=True) & ~Q(messages__sender=user))
+        ).order_by(F("last_message_at").desc(nulls_last=True), "-id")
 
     def list(self, request):
         page = self.paginate_queryset(self.get_queryset())
@@ -104,7 +112,7 @@ class ListingConversationViewSet(GenericViewSet):
             raise ValidationError({"listing_id": "You cannot message your own listing."})
         existing = ListingConversation.objects.filter(listing=listing, buyer=request.user).first()
         if existing:
-            return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+            return Response(self.get_serializer(self.get_queryset().get(pk=existing.pk)).data, status=status.HTTP_200_OK)
         if listing.status != VehicleListing.Status.ACTIVE or listing.contact_preference == VehicleListing.ContactPreference.PHONE:
             raise ValidationError({"listing_id": "Messaging is not available for this listing."})
         with transaction.atomic():
@@ -116,7 +124,7 @@ class ListingConversationViewSet(GenericViewSet):
                     "listing_title": f"{listing.brand_name} {listing.model_name}"[:240],
                 },
             )
-        return Response(self.get_serializer(conversation).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        return Response(self.get_serializer(self.get_queryset().get(pk=conversation.pk)).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     @action(detail=True, methods=("get", "post"), pagination_class=MessagePagination)
     def messages(self, request, pk=None):
@@ -131,10 +139,20 @@ class ListingConversationViewSet(GenericViewSet):
         serializer = SendMessageSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            # Serialize writes to keep the preview and retry protection consistent.
+            conversation = ListingConversation.objects.select_for_update().get(pk=conversation.pk)
+            client_id = serializer.validated_data.get("client_message_id")
+            if client_id:
+                existing = conversation.messages.filter(sender=request.user, client_message_id=client_id).first()
+                if existing:
+                    if existing.text != serializer.validated_data["text"]:
+                        return Response({"detail": "شناسه ارسال قبلاً برای پیام دیگری استفاده شده است."}, status=409)
+                    return Response(MessageSerializer(existing).data, status=200)
             message = ListingMessage.objects.create(
                 conversation=conversation,
                 sender=request.user,
                 text=serializer.validated_data["text"],
+                client_message_id=client_id,
             )
             ListingConversation.objects.filter(pk=conversation.pk).update(
                 last_message_text=message.text[:200],
@@ -145,3 +163,20 @@ class ListingConversationViewSet(GenericViewSet):
                 lambda: broadcast_listing_message(conversation, message)
             )
         return Response(MessageSerializer(message).data, status=status.HTTP_201_CREATED)
+
+
+    @action(detail=True, methods=("post",))
+    def read(self, request, pk=None):
+        conversation = self.get_object()
+        serializer = ReadMessagesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        up_to = serializer.validated_data["up_to_message_id"]
+        if not conversation.messages.filter(pk=up_to).exists():
+            raise ValidationError({"up_to_message_id": "پیام متعلق به این گفتگو نیست."})
+        read_at = timezone.now()
+        updated = conversation.messages.filter(
+            pk__lte=up_to, read_at__isnull=True,
+        ).exclude(sender=request.user).update(read_at=read_at)
+        if updated:
+            broadcast_listing_read(conversation, request.user.pk, up_to, read_at)
+        return Response({"read_at": read_at.isoformat(), "up_to_message_id": up_to})

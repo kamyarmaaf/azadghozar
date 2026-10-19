@@ -6,7 +6,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from PIL import Image
 
-from apps.accounts.models import Referral, RoleChangeRequest, User
+from apps.accounts.models import Referral, ReferralPointEntry, RoleChangeRequest, User
 
 
 @pytest.mark.api
@@ -109,9 +109,17 @@ def test_signup_with_referral_creates_reward(
         referrer=buyer_user,
         referee=referee,
     )
-    assert reward.reward_value == 700_000
+    assert reward.reward_value == 0
+    assert reward.reward_type == "points"
+    assert reward.reward_claimed
+    assert list(ReferralPointEntry.objects.filter(user=buyer_user).values_list("points", flat=True)) == [3]
+    assert list(ReferralPointEntry.objects.filter(user=referee).values_list("points", flat=True)) == [3]
     buyer_user.refresh_from_db()
-    assert buyer_user.referral_earnings == 700_000
+    assert buyer_user.referral_earnings == 0
+    assert buyer_user.referral_credit == 0
+    repeated = api_client.post(reverse("accounts:signup-verify-otp"), {"phone_number": "09123334443", "otp": otp_outbox.latest_code("signup")}, format="json")
+    assert repeated.status_code != 201
+    assert ReferralPointEntry.objects.count() == 2
 
 
 @pytest.mark.api
@@ -400,6 +408,17 @@ def test_pending_role_requests_use_bounded_cursor_pages(
     assert set(item["id"] for item in first.data["requests"]).isdisjoint(
         item["id"] for item in second.data["requests"]
     )
+    assert first.data["previous"] is None
+    assert second.data["previous"]
+    with django_assert_max_num_queries(1):
+        back = api_client.get(second.data["previous"])
+    assert [item["id"] for item in back.data["requests"]] == [item["id"] for item in first.data["requests"]]
+    reviewed_id = second.data["requests"][0]["id"]
+    reviewed = api_client.post(reverse("accounts:role-change-reject", args=[reviewed_id]), {"admin_note": "Reviewed in pagination test"}, format="json")
+    assert reviewed.status_code == 200
+    refreshed = api_client.get(first.data["next"])
+    assert len(refreshed.data["requests"]) == 20
+    assert reviewed_id not in [item["id"] for item in refreshed.data["requests"]]
     assert len(api_client.get(url, {"page_size": 5000}).data["requests"]) == 50
 
 
@@ -738,3 +757,144 @@ def test_password_reset_request_does_not_reveal_account_existence(
     assert existing_response.data["expires_in"] == missing_response.data["expires_in"]
     assert existing_response.data["resend_in"] == missing_response.data["resend_in"]
     assert len(otp_outbox.messages) == 1
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_role_rejection_needs_reason_and_notifies_once(api_client, buyer_user, staff_user):
+    from apps.operations.models import Notification
+
+    item = RoleChangeRequest.objects.create(user=buyer_user, from_role="buyer",
+                                           to_role="seller", reason="Valid request reason")
+    url = reverse("accounts:role-change-reject", args=[item.pk])
+    api_client.force_authenticate(staff_user)
+    assert api_client.post(url, {"admin_note": " "}, format="json").status_code == 400
+    assert Notification.objects.filter(user=buyer_user).count() == 0
+    response = api_client.post(url, {"admin_note": "Please complete your profile"}, format="json")
+    assert response.status_code == 200
+    buyer_user.refresh_from_db()
+    assert buyer_user.role == "buyer"
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    assert api_client.post(url, {"admin_note": "Repeated rejection"}, format="json").status_code == 409
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    api_client.force_authenticate(buyer_user)
+    history = api_client.get(reverse("accounts:role-change-list-create"))
+    assert history.data["requests"][0]["admin_note"] == "Please complete your profile"
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("changed_role,target", [("gallery", "seller"), ("buyer", "admin"), ("buyer", "agency")])
+def test_role_approval_revalidates_current_access(api_client, buyer_user, staff_user, changed_role, target):
+    from apps.operations.models import Notification
+
+    item = RoleChangeRequest.objects.create(user=buyer_user, from_role="buyer",
+                                           to_role=target, reason="Old request")
+    buyer_user.role = changed_role
+    buyer_user.save(update_fields=["role"])
+    api_client.force_authenticate(staff_user)
+    response = api_client.post(reverse("accounts:role-change-approve", args=[item.pk]),
+                               {}, format="json")
+    assert response.status_code == 409
+    buyer_user.refresh_from_db()
+    item.refresh_from_db()
+    assert buyer_user.role == changed_role
+    assert item.status == "pending"
+    assert Notification.objects.filter(user=buyer_user).count() == 0
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_role_approval_notifies_and_does_not_grant_staff(api_client, buyer_user, staff_user):
+    from apps.operations.models import Notification
+
+    item = RoleChangeRequest.objects.create(user=buyer_user, from_role="buyer",
+                                           to_role="gallery", reason="Create gallery")
+    api_client.force_authenticate(staff_user)
+    url = reverse("accounts:role-change-approve", args=[item.pk])
+    assert api_client.post(url, {}, format="json").status_code == 200
+    buyer_user.refresh_from_db()
+    assert buyer_user.role == "gallery"
+    assert not buyer_user.is_staff and not buyer_user.is_superuser
+    assert buyer_user.business_profile.verification_status == "pending"
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    assert api_client.post(url, {}, format="json").status_code == 409
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_referral_point_awards_are_once_only_and_preserve_rule_snapshot(buyer_user):
+    from apps.accounts.services.referral_points import award_referral_points
+    from apps.operations.models import SiteSettings
+    config = SiteSettings.objects.create(pk=1, referral_inviter_points=7, referral_invitee_points=0)
+    referee = User.objects.create_user(username="points-new", is_phone_verified=True)
+    referral = Referral.objects.create(referrer=buyer_user, referee=referee, code=buyer_user.referral_code, reward_type="points", reward_value=0, reward_claimed=True)
+    award_referral_points(referral)
+    config.referral_inviter_points = 9
+    config.referral_invitee_points = 12
+    config.save()
+    award_referral_points(referral)
+    assert ReferralPointEntry.objects.count() == 2
+    assert ReferralPointEntry.objects.get(user=buyer_user).points == 7
+    assert ReferralPointEntry.objects.get(user=referee).points == 0
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_referral_points_reject_self_unverified_and_legacy_awards(buyer_user):
+    from apps.accounts.services.referral_points import award_referral_points
+    referee = User.objects.create_user(username="unverified-points", is_phone_verified=False)
+    referral = Referral.objects.create(referrer=buyer_user, referee=referee, code=buyer_user.referral_code, reward_type="points", reward_value=0)
+    with pytest.raises(ValueError):
+        award_referral_points(referral)
+    referral.referee = buyer_user
+    referral.save()
+    with pytest.raises(ValueError):
+        award_referral_points(referral)
+    referral.referee = referee
+    referral.reward_type = "credit"
+    referral.save()
+    with pytest.raises(ValueError):
+        award_referral_points(referral)
+    assert ReferralPointEntry.objects.count() == 0
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_referral_points_history_is_private_paginated_and_read_only(api_client, buyer_user, staff_user):
+    url = reverse("accounts:referral-points")
+    assert api_client.get(url).status_code in (401, 403)
+    for i in range(3):
+        referee = User.objects.create_user(username=f"points-{i}", is_phone_verified=True)
+        referral = Referral.objects.create(referrer=buyer_user, referee=referee, code=buyer_user.referral_code, reward_type="points", reward_value=0)
+        ReferralPointEntry.objects.create(user=buyer_user, referral=referral, reason="inviter", points=3)
+    api_client.force_authenticate(buyer_user)
+    first = api_client.get(url, {"page_size": 2})
+    assert first.status_code == 200
+    assert first.data["balance"] == 9
+    assert first.data["referral_count"] == 3
+    assert first.data["redemption_enabled"] is False
+    assert len(first.data["results"]) == 2
+    second = api_client.get(first.data["next"])
+    assert len(second.data["results"]) == 1
+    assert second.data["balance"] == 9
+    assert second.data["previous"]
+    assert api_client.post(url, {"points": 999}, format="json").status_code == 405
+    api_client.force_authenticate(staff_user)
+    private = api_client.get(url)
+    assert private.data["balance"] == 0 and private.data["results"] == []
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_only_admin_can_change_referral_point_rules(api_client, buyer_user, staff_user):
+    from apps.operations.models import SiteSettings
+    url = "/api/v1/operations/settings/"
+    api_client.force_authenticate(buyer_user)
+    assert api_client.patch(url, {"referral_inviter_points": 9}, format="json").status_code == 403
+    api_client.force_authenticate(staff_user)
+    for value in (-1, 1001, 1.5):
+        assert api_client.patch(url, {"referral_inviter_points": value}, format="json").status_code == 400
+    saved = api_client.patch(url, {"referral_inviter_points": 4, "referral_invitee_points": 5}, format="json")
+    assert saved.status_code == 200
+    assert SiteSettings.objects.get(pk=1).referral_invitee_points == 5

@@ -1,7 +1,14 @@
 import type { NextConfig } from "next";
 
+const djangoExport = process.env.NEXT_BUILD_TARGET === 'django';
+
 const nextConfig: NextConfig = {
-  output: "standalone",
+  distDir: process.env.NEXT_DIST_DIR || ".next",
+  output: djangoExport ? "export" : "standalone",
+  ...(djangoExport ? {
+    assetPrefix: '/static/frontend',
+    images: { unoptimized: true },
+  } : {}),
   reactStrictMode: false,
   turbopack: {
     root: process.cwd(),

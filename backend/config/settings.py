@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "apps.catalog.apps.CatalogConfig",
     "apps.content.apps.ContentConfig",
     "apps.service_requests.apps.ServiceRequestsConfig",
+    "apps.operations.apps.OperationsConfig",
 ]
 
 
@@ -326,3 +327,8 @@ SERVE_MEDIA_FILES = os.getenv(
 REFERRAL_REWARD_VALUE = int(
     os.getenv("REFERRAL_REWARD_VALUE", "500000")
 )
+
+
+# Allow retry-safe listing submissions from the separate frontend origin.
+from corsheaders.defaults import default_headers
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")

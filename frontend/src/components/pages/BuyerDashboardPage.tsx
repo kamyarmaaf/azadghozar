@@ -1,4 +1,8 @@
 'use client';
+import { vehicleSpecLabel } from '@/lib/listing-api';
+import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
+import { ViewingHistoryPanel } from '@/components/dashboard/ActivityPanels';
+import { OrganizationCases } from '@/components/dashboard/OrganizationPanel';
 
 import { useEffect, useState } from 'react';
 import { useNavigation } from '@/stores/navigation';
@@ -95,7 +99,8 @@ export function BuyerDashboardPage() {
   const tabs = [
     { value: 'saved', label: 'آگهی‌های ذخیره شده', icon: Heart },
     { value: 'compare', label: 'لیست مقایسه', icon: GitCompare },
-    { value: 'history', label: 'تاریخچه (به‌زودی)', icon: History },
+    { value: 'history', label: 'تاریخچه', icon: History },
+    { value: 'reports', label: 'گزارش و شکایت', icon: FileText },
     { value: 'requests', label: 'درخواست‌های من', icon: FileText },
     { value: 'messages', label: 'پیام‌ها', icon: MessageSquare },
     { value: 'referral', label: 'دعوت از دوستان', icon: UserPlus },
@@ -118,7 +123,7 @@ export function BuyerDashboardPage() {
               <p className="text-sm text-muted-foreground">{currentUser?.name || 'کاربر آزادگذر'}، خوش آمدید</p>
             </div>
           </div>
-          <span className="text-xs text-muted-foreground">اعلان‌ها: به‌زودی</span>
+          <NotificationPanel />
         </div>
 
         {/* Stats Row */}
@@ -245,8 +250,8 @@ export function BuyerDashboardPage() {
                         <div className="grid grid-cols-2 gap-3 mt-4">
                           <div className="text-sm"><span className="text-muted-foreground">سال:</span> {toPersianNumber(listing.production_year)}</div>
                           <div className="text-sm"><span className="text-muted-foreground">کارکرد:</span> {formatMileage(listing.mileage)}</div>
-                          <div className="text-sm"><span className="text-muted-foreground">گیربکس:</span> {listing.transmission_label}</div>
-                          <div className="text-sm"><span className="text-muted-foreground">سوخت:</span> {listing.fuel_type_label}</div>
+                          <div className="text-sm"><span className="text-muted-foreground">گیربکس:</span> {vehicleSpecLabel('transmission', listing.transmission, listing.transmission_label)}</div>
+                          <div className="text-sm"><span className="text-muted-foreground">سوخت:</span> {vehicleSpecLabel('fuel_type', listing.fuel_type, listing.fuel_type_label)}</div>
                         </div>
                         <div className="mt-4 pt-4 border-t">
                           <p className="text-lg font-bold text-primary">
@@ -265,8 +270,9 @@ export function BuyerDashboardPage() {
           </TabsContent>
 
           {/* History Tab */}
+          <TabsContent value="reports" className="mt-6"><OrganizationCases /></TabsContent>
           <TabsContent value="history" className="mt-6">
-            <ComingSoonNotice title="تاریخچه بازدید" detail="ثبت و نمایش تاریخچه واقعی هنوز راه‌اندازی نشده است؛ رویدادهای نمونه نمایش داده نمی‌شوند." />
+            <ViewingHistoryPanel />
           </TabsContent>
 
           {/* Requests Tab */}

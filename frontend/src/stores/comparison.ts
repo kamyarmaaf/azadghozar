@@ -1,7 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import {
   MAX_COMPARISON_ITEMS,
   retainAvailableComparisonIds,
@@ -42,7 +42,8 @@ export const useComparison = create<ComparisonState>()(
       clear: () => set({ selectedIds: [] }),
     }),
     {
-      name: 'azadgozar-comparison',
+      name: 'azadgozar-comparison-session',
+      storage: createJSONStorage(() => sessionStorage),
       partialize: (state) => ({ selectedIds: state.selectedIds }),
     },
   ),

@@ -86,7 +86,7 @@ export function BusinessDetailPage({ directoryPage }: Props) {
   ];
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 py-7">
         <Button variant="ghost" className="mb-4" onClick={() => navigateTo(directoryPage)}>
           بازگشت به فهرست
@@ -138,6 +138,6 @@ export function BusinessDetailPage({ directoryPage }: Props) {
           {nextUrl && <div className="mt-7 text-center"><Button variant="outline" onClick={() => void loadMore()}>نمایش خودروهای بیشتر</Button></div>}
         </section>
       </div>
-    </main>
+    </section>
   );
 }

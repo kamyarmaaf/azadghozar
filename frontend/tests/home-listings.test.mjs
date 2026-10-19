@@ -30,7 +30,7 @@ test('home search and category filters arrive at the listing API as bounds', () 
 test('home all-listings actions reach the real bounded listing page', () => {
   const home = readFileSync(join(root, 'src/components/home/HomePage.tsx'), 'utf8');
   const buy = readFileSync(join(root, 'src/components/pages/BuyPage.tsx'), 'utf8');
-  const router = readFileSync(join(root, 'src/app/page.tsx'), 'utf8');
+  const router = readFileSync(join(root, 'src/components/AppShell.tsx'), 'utf8');
   const api = readFileSync(join(root, 'src/lib/listing-api.ts'), 'utf8');
   assert.match(home, /مشاهده همه آگهی‌ها/);
   assert.match(home, /onClick=\{\(\) => navigateTo\('buy'\)\}/);

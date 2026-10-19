@@ -114,7 +114,7 @@ export function ListingCampaignPage({ kind }: ListingCampaignPageProps) {
   const Icon = isInstant ? Flame : Sparkles;
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-6">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -221,6 +221,6 @@ export function ListingCampaignPage({ kind }: ListingCampaignPageProps) {
           </>
         )}
       </div>
-    </main>
+    </section>
   );
 }

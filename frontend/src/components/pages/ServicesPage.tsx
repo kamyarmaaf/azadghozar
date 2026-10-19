@@ -89,7 +89,7 @@ const services = [
 
 const vehicleTypes = ['سواری', 'شاسی‌بلند', 'کراس‌اوور', 'کوپه', 'پیکاپ', 'وانت'];
 
-function ServiceForm({ serviceId }: { serviceId: string }) {
+function ServiceForm({ serviceId, listingId }: { serviceId: string; listingId?: number }) {
   const currentUser = useAuth((state) => state.currentUser);
   const [name, setName] = useState(() => currentUser?.name || '');
   const [phone, setPhone] = useState(() => currentUser?.phoneNumber || '');
@@ -109,6 +109,7 @@ function ServiceForm({ serviceId }: { serviceId: string }) {
         contactPhone: phone,
         vehicleType,
         details,
+        listing: listingId,
       });
       setSubmittedId(request.id);
       setError('');
@@ -124,16 +125,17 @@ function ServiceForm({ serviceId }: { serviceId: string }) {
       <div className="p-6">
         <h3 className="font-bold text-base mb-1">درخواست {services.find((s) => s.id === serviceId)?.title}</h3>
         <p className="text-sm text-muted-foreground mb-5">
-          فرم زیر درخواست را واقعاً در صف بررسی ثبت می‌کند؛ زمان ارائه خدمت هنوز رزرو نمی‌شود.
+          درخواست شما برای بررسی ثبت می‌شود؛ کارشناس و زمان خدمت پس از هماهنگی تعیین می‌شوند.
         </p>
 
+        {listingId && <p className="mb-4 text-sm">درخواست مرتبط با آگهی شماره {listingId.toLocaleString("fa-IR")}</p>}
         {submittedId ? (
           <div className="flex flex-col items-center py-8 text-center">
             <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mb-4">
               <svg className="size-8 text-emerald-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
             </div>
             <h4 className="font-bold text-lg mb-1">درخواست شما ثبت شد</h4>
-            <p className="text-sm text-muted-foreground">درخواست در سامانه ثبت شد؛ وضعیت آن را می‌توانید در پنل کاربری بررسی کنید.</p>
+            <p className="text-sm text-muted-foreground">{currentUser ? "وضعیت درخواست را در پنل کاربری پیگیری کنید." : "کد پیگیری را نگه دارید. نمایش درخواست در پنل فقط برای درخواست‌های ثبت‌شده هنگام ورود فعال است."}</p>
             <p className="mt-3 rounded-md bg-muted px-3 py-2 text-xs">کد پیگیری: <span dir="ltr">{submittedId.slice(0, 8)}</span></p>
             <Button variant="outline" className="mt-4" onClick={() => { setSubmittedId(''); setVehicleType(''); setDetails(''); }}>ثبت درخواست دیگر</Button>
           </div>
@@ -199,7 +201,8 @@ function ServiceForm({ serviceId }: { serviceId: string }) {
 }
 
 export function ServicesPage() {
-  const { navigateTo, currentPage } = useNavigation();
+  const { navigateTo, currentPage, pageData } = useNavigation();
+  const listingId = Number(pageData?.listingId) || undefined;
   const routeTabs: Record<string, string> = {
     'ownership-transfer': 'transfer',
     transportation: 'transport',
@@ -209,7 +212,7 @@ export function ServicesPage() {
   const defaultTab = routeTabs[currentPage] || 'transfer';
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-6">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -230,7 +233,7 @@ export function ServicesPage() {
           </p>
         </div>
 
-        <p role="status" className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-7 text-amber-950">ثبت درخواست خدمات فعال است؛ رزرو قطعی نوبت، انجام خدمت، استعلام آنی، بیمه و پرداخت هنوز به سامانه‌های اجرایی متصل نشده‌اند.</p>
+        <p role="status" className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-7 text-amber-950">ثبت و پیگیری درخواست و هماهنگی نوبت فعال است. استعلام رسمی، صدور بیمه و پرداخت آنلاین فعلاً غیرفعال هستند.</p>
 
         <Tabs defaultValue={defaultTab} className="w-full">
           <TabsList className="flex flex-wrap h-auto gap-1 p-1 bg-secondary">
@@ -266,13 +269,13 @@ export function ServicesPage() {
                     </div>
                     <p className="text-muted-foreground leading-7">{service.description}</p>
                   </div>
-                  <ServiceForm serviceId={service.id} />
+                  <ServiceForm serviceId={service.id} listingId={listingId} />
                 </div>
               </TabsContent>
             );
           })}
         </Tabs>
       </div>
-    </main>
+    </section>
   );
 }

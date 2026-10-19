@@ -153,6 +153,7 @@ interface FormData {
   ownershipStatus: string;
   description: string;
   price: string;
+  originalPrice: string;
   priceType: string;
   tradePossible: string;
   contactNumber: string;
@@ -163,7 +164,7 @@ const initialForm: FormData = {
   brand: '', model: '', trim: '', year: '', plateType: '', freeZone: '', province: '', city: '', color: '', bodyType: '',
   engine: '', transmission: '', fuelType: '', drivetrain: '',
   mileage: '', condition: '', bodyCondition: '', chassisCondition: '', engineCondition: '',
-  insuranceMonths: '', ownershipStatus: '', description: '', price: '', priceType: 'negotiable',
+  insuranceMonths: '', ownershipStatus: '', description: '', price: '', originalPrice: '', priceType: 'negotiable',
   tradePossible: 'no', contactNumber: '', contactPreference: 'both',
 };
 
@@ -192,6 +193,7 @@ function listingToForm(listing: VehicleListing): FormData {
     ownershipStatus: ownershipLabels[listing.ownership_status] || listing.ownership_status_label,
     description: listing.description,
     price: listing.price === null ? '' : toPersianNumber(listing.price.toLocaleString('en-US')),
+    originalPrice: listing.original_price ? String(listing.original_price) : "",
     priceType: listing.price_type,
     tradePossible: listing.trade_possible ? 'yes' : 'no',
     contactNumber: listing.contact_number,
@@ -200,6 +202,12 @@ function listingToForm(listing: VehicleListing): FormData {
 }
 
 export function SellPage() {
+  const listingId = useNavigation((state) => state.pageData?.vehicleId);
+  const userId = useAuth((state) => state.currentUser?.id);
+  return <SellForm key={String(userId) + ':' + String(listingId)} />;
+}
+
+function SellForm() {
   const { navigateTo, pageData } = useNavigation();
   const currentUser = useAuth((state) => state.currentUser);
   const requestedListingId = Number(pageData?.vehicleId);
@@ -225,6 +233,9 @@ export function SellPage() {
   const [submitted, setSubmitted] = useState(false);
   const [submittedListingId, setSubmittedListingId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const compressionLock = useRef(false);
+  const submissionKey = useRef<string | null>(null);
   const [submitError, setSubmitError] = useState('');
   const [isLoadingListing, setIsLoadingListing] = useState(false);
   const [listingLoadError, setListingLoadError] = useState('');
@@ -261,6 +272,7 @@ export function SellPage() {
       });
       setVideoFile(null);
       setVideoDuration('');
+      submissionKey.current = null;
       setSubmitted(false);
       setSubmittedListingId(null);
       setSubmitError('');
@@ -332,6 +344,8 @@ export function SellPage() {
   };
 
   const handleSubmit = async () => {
+    if (submitLock.current || compressionLock.current || isVideoUploading || isLoadingListing || listingLoadError) return;
+    if (!canGoNext() || totalImageCount > 10) return;
     if (!currentUser) {
       setSubmitError('برای ثبت آگهی ابتدا وارد حساب کاربری شوید.');
       return;
@@ -341,11 +355,14 @@ export function SellPage() {
       return;
     }
 
+    submitLock.current = true;
+    submissionKey.current ||= crypto.randomUUID();
     setIsSubmitting(true);
     setSubmitError('');
     try {
       const input = {
         ...form,
+        submissionKey: submissionKey.current,
         contactNumber: effectiveContactNumber,
         images: uploadedImages,
         video: videoFile,
@@ -362,16 +379,19 @@ export function SellPage() {
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'ثبت آگهی انجام نشد. دوباره تلاش کنید.');
     } finally {
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
   const addImages = async (files: File[]) => {
+    if (compressionLock.current || submitLock.current) return;
     const remainingSlots = 10 - totalImageCount;
     if (remainingSlots <= 0) {
       setImageError('حداکثر ۱۰ تصویر می‌توانید اضافه کنید.');
       return;
     }
+    compressionLock.current = true;
     setIsCompressingImages(true);
     setImageError('');
     try {
@@ -384,6 +404,7 @@ export function SellPage() {
     } catch (error) {
       setImageError(error instanceof Error ? error.message : 'خطا در پردازش تصاویر');
     } finally {
+      compressionLock.current = false;
       setIsCompressingImages(false);
       if (imageInputRef.current) imageInputRef.current.value = '';
     }
@@ -396,6 +417,7 @@ export function SellPage() {
   };
 
   const removeImage = (index: number) => {
+    if (submitLock.current) return;
     setUploadedImages((previous) => {
       const image = previous[index];
       if (image) URL.revokeObjectURL(image.previewUrl);
@@ -404,6 +426,7 @@ export function SellPage() {
   };
 
   const removeExistingImage = (imageId: number) => {
+    if (submitLock.current) return;
     setExistingImages((images) => images.filter((image) => image.id !== imageId));
   };
 
@@ -450,18 +473,18 @@ export function SellPage() {
 
   if (isLoadingListing) {
     return (
-      <main className="min-h-[60vh] flex items-center justify-center">
+      <section className="min-h-[60vh] flex items-center justify-center">
         <div className="flex items-center gap-2 text-muted-foreground">
           <Loader2 className="size-5 animate-spin" />
           در حال دریافت اطلاعات آگهی...
         </div>
-      </main>
+      </section>
     );
   }
 
   if (listingLoadError) {
     return (
-      <main className="min-h-[60vh] flex items-center justify-center px-4">
+      <section className="min-h-[60vh] flex items-center justify-center px-4">
         <Card className="w-full max-w-lg">
           <CardContent className="p-6 text-center space-y-4">
             <p role="alert" className="text-sm text-red-700">{listingLoadError}</p>
@@ -470,13 +493,13 @@ export function SellPage() {
             </Button>
           </CardContent>
         </Card>
-      </main>
+      </section>
     );
   }
 
   if (submitted) {
     return (
-      <main className="min-h-screen bg-background flex items-center justify-center">
+      <section className="min-h-screen bg-background flex items-center justify-center">
         <div className="container mx-auto px-4 py-20 text-center max-w-md">
           <div className="w-20 h-20 bg-success/10 rounded-full flex items-center justify-center mx-auto mb-6">
             <Check className="size-10 text-success" />
@@ -499,12 +522,12 @@ export function SellPage() {
             <Button variant="outline" onClick={() => navigateTo(currentUser?.dashboardPage || 'buyer-dashboard')}>داشبورد من</Button>
           </div>
         </div>
-      </main>
+      </section>
     );
   }
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-6 max-w-4xl">
         {/* Breadcrumb */}
         <Breadcrumb className="mb-6">
@@ -804,6 +827,7 @@ export function SellPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                  {form.priceType !== 'contact' && <div className="space-y-2"><Label htmlFor="original-price">قیمت قبل از تخفیف (اختیاری، تومان)</Label><Input id="original-price" inputMode="numeric" value={form.originalPrice} onChange={(e) => updateForm('originalPrice', e.target.value.replace(/[^0-9۰-۹٠-٩,٬]/g, ''))} /></div>}
                   {form.priceType !== 'contact' && (
                     <div className="space-y-2">
                       <Label>قیمت (تومان) <span className="text-destructive">*</span></Label>
@@ -916,6 +940,10 @@ export function SellPage() {
                           <Badge variant="secondary" className="absolute bottom-1 left-1 text-[9px] px-1 py-0">
                             {formatFileSize(image.file_size)}
                           </Badge>
+                          <div className="mt-2 flex justify-center gap-1">
+                            <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
+                            <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === existingImages.length - 1 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -941,6 +969,10 @@ export function SellPage() {
                           <Badge variant="secondary" className="absolute bottom-1 left-1 text-[9px] px-1 py-0">
                             {formatFileSize(image.compressedBytes)}
                           </Badge>
+                          <div className="mt-2 flex justify-center gap-1">
+                            <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
+                            <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === uploadedImages.length - 1 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1078,7 +1110,7 @@ export function SellPage() {
                   <ChevronLeft className="size-4" />
                 </Button>
               ) : (
-                <Button onClick={() => void handleSubmit()} disabled={!canGoNext() || isSubmitting}>
+                <Button onClick={() => void handleSubmit()} disabled={!canGoNext() || isSubmitting || isCompressingImages || isVideoUploading}>
                   {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
                   {isSubmitting
                     ? 'در حال ذخیره...'
@@ -1089,6 +1121,6 @@ export function SellPage() {
           </CardContent>
         </Card>
       </div>
-    </main>
+    </section>
   );
 }

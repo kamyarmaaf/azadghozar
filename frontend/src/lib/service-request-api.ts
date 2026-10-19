@@ -114,15 +114,24 @@ export function fetchMyServiceRequests(input: {
   });
 }
 
+function adminServicePagePath(url: string, path: string): string {
+  const base = new URL(API_BASE_URL);
+  const cursor = new URL(url, base);
+  if (cursor.origin !== base.origin || cursor.pathname !== `${base.pathname.replace(/\/$/, '')}${path}`) throw new Error('نشانی صفحه مدیریت معتبر نیست.');
+  return `${path}${cursor.search}`;
+}
+
 export function fetchAdminServiceRequests(input: {
   status?: ServiceRequestStatus;
   serviceType?: ServiceRequestType;
   query?: string;
   nextUrl?: string | null;
+  signal?: AbortSignal;
 } = {}): Promise<CursorPage<ServiceRequestRecord>> {
   if (input.nextUrl) {
-    return apiRequest(apiPathFromPageUrl(input.nextUrl), {
+    return apiRequest(adminServicePagePath(input.nextUrl, '/service-requests/admin/'), {
       authenticated: true,
+      signal: input.signal,
     });
   }
   const params = new URLSearchParams({ page_size: '20' });
@@ -131,6 +140,7 @@ export function fetchAdminServiceRequests(input: {
   if (input.query?.trim()) params.set('q', input.query.trim());
   return apiRequest(`/service-requests/admin/?${params.toString()}`, {
     authenticated: true,
+    signal: input.signal,
   });
 }
 
@@ -141,6 +151,7 @@ export function updateAdminServiceRequest(
     priority?: ServiceRequestPriority;
     assignedExpert?: number | null;
     adminNote?: string;
+    scheduledFor?: string | null;
   },
 ): Promise<ServiceRequestRecord> {
   return apiRequest(`/service-requests/admin/${encodeURIComponent(id)}/`, {
@@ -152,14 +163,16 @@ export function updateAdminServiceRequest(
       ...(input.assignedExpert !== undefined
         ? { assigned_expert: input.assignedExpert }
         : {}),
+      ...(input.scheduledFor !== undefined ? { scheduled_for: input.scheduledFor } : {}),
       ...(input.adminNote !== undefined ? { admin_note: input.adminNote } : {}),
     }),
   });
 }
 
-export function fetchExpertOptions(): Promise<CursorPage<ExpertOption>> {
-  return apiRequest('/service-requests/admin/experts/?page_size=50', {
+export function fetchExpertOptions(nextUrl?: string | null, signal?: AbortSignal): Promise<CursorPage<ExpertOption>> {
+  return apiRequest(nextUrl ? adminServicePagePath(nextUrl, '/service-requests/admin/experts/') : '/service-requests/admin/experts/?page_size=50', {
     authenticated: true,
+    signal,
   });
 }
 

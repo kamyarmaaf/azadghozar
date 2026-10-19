@@ -389,7 +389,7 @@ def verify_otp(
 ) -> dict[str, Any]:
     payload_key = _payload_key(purpose, phone_number)
     cached_payload = _safe_cache_get(payload_key)
-    received_hash = _hash_otp(purpose, phone_number, code)
+    received_hash = _hash_otp(purpose, phone_number, str(code).translate(DIGIT_TRANSLATION_TABLE))
     error: dict[str, Any] | None = None
     metadata: dict[str, Any] = {}
     active_challenge: OtpChallenge | None = None

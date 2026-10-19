@@ -303,3 +303,58 @@ def test_contact_message_rejects_short_message(api_client) -> None:
 
     assert response.status_code == 400
     assert ContactMessage.objects.count() == 0
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_article_summary_is_paginated_searchable_and_preserves_full_detail(api_client):
+    article = create_article(content="body-only-search-token " * 3000, meta_title="SEO title")
+    create_article(slug="second-review", title="Second review")
+    create_article(slug="draft-summary", is_published=False)
+    url = reverse("content:article-list")
+    response = api_client.get(url, {"summary": "1", "page_size": 1, "category": "review"})
+    assert response.status_code == 200
+    assert response.data["count"] == 2
+    assert len(response.data["results"]) == 1
+    assert response.data["next"]
+    assert not {"content", "meta_title", "meta_description"} & response.data["results"][0].keys()
+    assert {"slug", "title", "summary", "cover_image_url", "read_time"} <= response.data["results"][0].keys()
+    second = api_client.get(url, {"summary": "1", "page_size": 1, "page": 2, "category": "review"})
+    assert second.data["previous"]
+    assert second.data["results"][0]["id"] != response.data["results"][0]["id"]
+    search = api_client.get(url, {"summary": "1", "q": "body-only-search-token"})
+    assert search.data["count"] == 1
+    assert search.data["results"][0]["id"] == article.id
+    legacy = api_client.get(url)
+    assert "content" in legacy.data["results"][0]
+    detail = api_client.get(reverse("content:article-detail", kwargs={"slug": article.slug}), {"summary": "1"})
+    assert detail.data["content"] == article.content
+    assert detail.data["meta_title"] == "SEO title"
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_video_summary_is_paginated_searchable_and_preserves_playback(api_client):
+    video = create_video(description="description-search-token " * 3000, content="Full lesson")
+    create_video(slug="second-lesson", title="Second lesson")
+    create_video(slug="draft-lesson", is_published=False)
+    url = reverse("content:educational-video-list")
+    response = api_client.get(url, {"summary": "1", "page_size": 1, "category": "education"})
+    assert response.status_code == 200
+    assert response.data["count"] == 2
+    assert len(response.data["results"]) == 1
+    assert response.data["next"]
+    assert not {"content", "description", "video_url"} & response.data["results"][0].keys()
+    assert {"slug", "title", "thumbnail_url", "duration", "view_count"} <= response.data["results"][0].keys()
+    second = api_client.get(url, {"summary": "1", "page_size": 1, "page": 2, "category": "education"})
+    assert second.data["previous"]
+    assert second.data["results"][0]["id"] != response.data["results"][0]["id"]
+    search = api_client.get(url, {"summary": "1", "q": "description-search-token"})
+    assert search.data["count"] == 1
+    assert search.data["results"][0]["id"] == video.id
+    legacy = api_client.get(url)
+    assert "video_url" in legacy.data["results"][0]
+    detail = api_client.get(reverse("content:educational-video-detail", kwargs={"slug": video.slug}), {"summary": "1"})
+    assert detail.data["content"] == "Full lesson"
+    assert detail.data["description"] == video.description
+    assert detail.data["video_url"].startswith("http://testserver/media/")

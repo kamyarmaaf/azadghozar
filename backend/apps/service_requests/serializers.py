@@ -166,6 +166,13 @@ class ExpertServiceRequestUpdateSerializer(serializers.ModelSerializer):
         model = ServiceRequest
         fields = ("status", "expert_note")
 
+    def validate(self, attrs):
+        if attrs.get("status") == ServiceRequest.Status.COMPLETED:
+            note = attrs.get("expert_note", self.instance.expert_note).strip()
+            if not note:
+                raise serializers.ValidationError({"expert_note": "گزارش کارشناسی را پیش از تکمیل مأموریت وارد کنید."})
+        return attrs
+
     def update(
         self,
         instance: ServiceRequest,
@@ -223,7 +230,7 @@ class ListingVisitRequestCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("زمان بازدید حداکثر تا ۶۰ روز آینده قابل انتخاب است.")
         if local_value.weekday() == 4:
             raise serializers.ValidationError("ثبت بازدید در روز جمعه امکان‌پذیر نیست.")
-        if local_value.hour not in VISIT_HOURS or local_value.minute != 0:
+        if local_value.hour not in VISIT_HOURS or local_value.minute != 0 or local_value.second != 0 or local_value.microsecond != 0:
             raise serializers.ValidationError("بازه زمانی انتخاب‌شده معتبر نیست.")
         return value
 
@@ -255,6 +262,14 @@ class ListingVisitRequestCreateSerializer(serializers.ModelSerializer):
         ).exists():
             raise serializers.ValidationError({"scheduled_for": "این ساعت قبلاً رزرو شده است."})
         return attrs
+
+
+    @transaction.atomic
+    def create(self, validated_data):
+        listing = VehicleListing.objects.select_for_update().get(pk=validated_data["listing"].pk)
+        if listing.status != VehicleListing.Status.ACTIVE:
+            raise serializers.ValidationError({"listing": "این آگهی دیگر فعال نیست."})
+        return ListingVisitRequest.objects.create(**validated_data)
 
 
 class ListingVisitRequestSerializer(serializers.ModelSerializer):
@@ -317,6 +332,10 @@ class ListingVisitRequestOwnerUpdateSerializer(serializers.ModelSerializer):
         }
         if value not in transitions.get(self.instance.status, set()):
             raise serializers.ValidationError("تغییر وضعیت درخواست در این مرحله مجاز نیست.")
+        if value == ListingVisitRequest.Status.CONFIRMED and self.instance.scheduled_for <= timezone.now():
+            raise serializers.ValidationError("زمان این نوبت گذشته است؛ درخواست جدید ثبت شود.")
+        if value == ListingVisitRequest.Status.COMPLETED and self.instance.scheduled_for > timezone.now():
+            raise serializers.ValidationError("زمان بازدید هنوز نرسیده است.")
         return value
 
     def validate(self, attrs: dict) -> dict:

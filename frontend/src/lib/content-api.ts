@@ -51,6 +51,10 @@ export interface Article {
   published_at: string | null;
 }
 
+export type EducationalVideoSummary = Omit<EducationalVideo, 'content' | 'description' | 'video_url'>;
+
+export type ArticleSummary = Omit<Article, 'content' | 'meta_title' | 'meta_description'>;
+
 export type ContentKind = 'videos' | 'faqs' | 'articles';
 
 export interface ContentQuery {
@@ -60,14 +64,15 @@ export interface ContentQuery {
   q?: string;
 }
 
-export function fetchContentPage<T>(kind: ContentKind, query: ContentQuery = {}) {
+export function fetchContentPage<T>(kind: ContentKind, query: ContentQuery = {}, options: { signal?: AbortSignal } = {}) {
   const params = new URLSearchParams({
     page: String(query.page ?? 1),
     page_size: String(query.pageSize ?? 9),
   });
+  if (kind === 'articles' || kind === 'videos') params.set('summary', '1');
   if (query.category && query.category !== 'all') params.set('category', query.category);
   if (query.q?.trim()) params.set('q', query.q.trim());
-  return apiRequest<ContentPage<T>>(`/content/${kind}/?${params}`);
+  return apiRequest<ContentPage<T>>(`/content/${kind}/?${params}`, { signal: options.signal });
 }
 
 export function fetchContentCategories(kind: ContentKind) {

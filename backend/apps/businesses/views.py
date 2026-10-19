@@ -14,7 +14,7 @@ from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import generics, status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -152,8 +152,12 @@ class MyBusinessView(APIView):
         business = accessible_business(request.user)
         return Response(BusinessProfileSerializer(business).data)
 
+    @transaction.atomic
     def patch(self, request):
+        from apps.accounts.models import User
         business = owned_business(request.user)
+        business = BusinessProfile.objects.select_for_update().get(pk=business.pk)
+        business.owner = User.objects.select_for_update().get(pk=request.user.pk)
         serializer = BusinessProfileSerializer(
             business,
             data=request.data,
@@ -226,6 +230,14 @@ class MyBusinessListingView(generics.ListAPIView):
         return queryset.order_by("-created_at", "-id")
 
 
+def locked_member_business(user):
+    business = accessible_business(user, manage_members=True)
+    business = BusinessProfile.objects.select_for_update().get(pk=business.pk)
+    if accessible_business(user, manage_members=True).pk != business.pk:
+        raise PermissionDenied("دسترسی کسب‌وکار تغییر کرده است؛ دوباره تلاش کنید.")
+    return business
+
+
 class BusinessMemberListCreateView(generics.ListCreateAPIView):
     permission_classes = (IsAuthenticated,)
     pagination_class = BusinessMemberCursorPagination
@@ -248,7 +260,9 @@ class BusinessMemberListCreateView(generics.ListCreateAPIView):
         context["business"] = self.get_business()
         return context
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
+        locked_member_business(request.user)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         membership = serializer.save()
@@ -266,6 +280,20 @@ class BusinessMemberDetailView(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         business = accessible_business(self.request.user, manage_members=True)
         return business.memberships.select_related("user")
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        locked_member_business(request.user)
+        member = self.get_object()
+        # Serialize activation checks across businesses for the same user.
+        from apps.accounts.models import User
+        User.objects.select_for_update().get(pk=member.user_id)
+        return super().update(request, *args, **kwargs)
+
+    @transaction.atomic
+    def destroy(self, request, *args, **kwargs):
+        locked_member_business(request.user)
+        return super().destroy(request, *args, **kwargs)
 
 
 class BusinessSubscriptionListCreateView(generics.ListCreateAPIView):
@@ -322,6 +350,12 @@ class AdminBusinessListView(generics.ListAPIView):
         return queryset.order_by("-created_at", "-id")
 
 
+class AdminBusinessDetailView(generics.RetrieveAPIView):
+    permission_classes = (IsAdminUser,)
+    serializer_class = BusinessProfileSerializer
+    queryset = BusinessProfile.objects.select_related("owner")
+
+
 class AdminBusinessReviewView(APIView):
     permission_classes = (IsAdminUser,)
 
@@ -345,6 +379,9 @@ class AdminBusinessReviewView(APIView):
             "reject": BusinessProfile.VerificationStatus.REJECTED,
             "suspend": BusinessProfile.VerificationStatus.SUSPENDED,
         }
+        previous_status = business.verification_status
+        if previous_status == status_by_action[action]:
+            raise ValidationError({"action": "این وضعیت قبلاً ثبت شده است. اطلاعات را تازه کنید."})
         business.verification_status = status_by_action[action]
         business.verification_note = serializer.validated_data.get("note", "")
         business.reviewed_by = request.user
@@ -357,6 +394,11 @@ class AdminBusinessReviewView(APIView):
                 "verified_at",
                 "updated_at",
             )
+        )
+        from apps.operations.models import Notification
+        Notification.objects.create(
+            user_id=business.owner_id,
+            title=f"کسب‌وکار {business.name}: {business.get_verification_status_display()}"[:240],
         )
         return Response(BusinessProfileSerializer(business).data)
 

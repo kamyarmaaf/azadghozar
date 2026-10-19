@@ -1,4 +1,5 @@
 from typing import cast
+from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import (
@@ -294,13 +295,11 @@ class VehicleListingViewSet(ModelViewSet):
         else:
             queryset = queryset.filter(status=VehicleListing.Status.ACTIVE)
 
-        query = self.request.query_params.get("q", "").strip()
-        if query:
+        query = self.request.query_params.get("q", "").strip()[:100]
+        for term in query.split()[:8]:
             queryset = queryset.filter(
-                Q(brand_name__icontains=query)
-                | Q(model_name__icontains=query)
-                | Q(trim_name__icontains=query)
-                | Q(city__icontains=query)
+                Q(brand_name__icontains=term) | Q(model_name__icontains=term)
+                | Q(trim_name__icontains=term) | Q(city__icontains=term)
             )
 
         campaign = self.request.query_params.get("campaign", "").strip().lower()
@@ -342,6 +341,11 @@ class VehicleListingViewSet(ModelViewSet):
         for parameter, lookup in exact_filters.items():
             value = self.request.query_params.get(parameter)
             if value not in (None, ""):
+                if parameter.startswith("is_"):
+                    normalized = value.lower()
+                    if normalized not in {"true", "false", "1", "0"}:
+                        raise ValidationError({parameter: "Use true or false."})
+                    value = normalized in {"true", "1"}
                 queryset = queryset.filter(**{lookup: value})
 
         brand = self.request.query_params.get("brand", "").strip()
@@ -380,10 +384,19 @@ class VehicleListingViewSet(ModelViewSet):
             "mileage_min": "mileage__gte",
             "mileage_max": "mileage__lte",
         }
+        bounds = {}
         for parameter, lookup in range_filters.items():
             value = self.request.query_params.get(parameter)
-            if value and value.isdigit():
+            if value not in (None, ""):
+                value = value.strip()
+                if not value.isdecimal() or len(value) > 19 or int(value) > 9223372036854775807:
+                    raise ValidationError({parameter: "Enter a non-negative integer."})
+                bounds[parameter] = int(value)
                 queryset = queryset.filter(**{lookup: int(value)})
+        for prefix in ("year", "price", "mileage"):
+            low, high = bounds.get(f"{prefix}_min"), bounds.get(f"{prefix}_max")
+            if low is not None and high is not None and low > high:
+                raise ValidationError({f"{prefix}_max": "حداکثر بازه نباید از حداقل کمتر باشد."})
 
         seller_type = self.request.query_params.get("seller_type")
         if seller_type == "personal":
@@ -410,9 +423,9 @@ class VehicleListingViewSet(ModelViewSet):
 
         ordering = {
             "newest": ("-created_at", "-id"),
-            "cheapest": ("price", "-created_at"),
-            "priciest": ("-price", "-created_at"),
-            "lowest-mileage": ("mileage", "-created_at"),
+            "cheapest": (F("price").asc(nulls_last=True), "-created_at", "-id"),
+            "priciest": (F("price").desc(nulls_last=True), "-created_at", "-id"),
+            "lowest-mileage": ("mileage", "-created_at", "-id"),
         }.get(self.request.query_params.get("ordering", "newest"))
         if summary:
             queryset = queryset.only(
@@ -427,12 +440,34 @@ class VehicleListingViewSet(ModelViewSet):
                 "mileage",
                 "price_type",
                 "price",
+                "original_price",
                 "is_instant_sale",
                 "is_special_sale",
                 "is_inspected",
                 "created_at",
             )
         return queryset.order_by(*(ordering or ("-created_at", "-id")))
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        key = request.headers.get("Idempotency-Key")
+        if key:
+            try:
+                key = UUID(key)
+            except (ValueError, TypeError):
+                raise ValidationError({"detail": "شناسه ثبت معتبر نیست."})
+            User.objects.select_for_update().get(pk=request.user.pk)
+            existing = VehicleListing.objects.filter(owner=request.user, client_submission_id=key).first()
+            if existing:
+                return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+        self.submission_key = key or None
+        return super().create(request, *args, **kwargs)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        instance = self.get_object()
+        VehicleListing.objects.select_for_update().get(pk=instance.pk)
+        return super().update(request, *args, **kwargs)
 
     def perform_create(self, serializer) -> None:
         allowed_roles = {
@@ -479,7 +514,7 @@ class VehicleListingViewSet(ModelViewSet):
                     )
                 }
             )
-        serializer.save(owner=user, business=business)
+        serializer.save(owner=user, business=business, client_submission_id=getattr(self, "submission_key", None))
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -491,6 +526,8 @@ class VehicleListingViewSet(ModelViewSet):
                 view_count=F("view_count") + 1
             )
             instance.refresh_from_db(fields=["view_count"])
+            from apps.operations.views import record_activity
+            record_activity(request, instance, "view")
         return Response(self.get_serializer(instance).data)
 
     @action(
@@ -626,8 +663,12 @@ class VehicleListingViewSet(ModelViewSet):
         methods=("post",),
         permission_classes=(IsAdminUser,),
     )
+    @transaction.atomic
     def approve(self, request, pk=None):
         listing = self.get_object()
+        listing = VehicleListing.objects.select_for_update().get(pk=listing.pk)
+        if listing.status != VehicleListing.Status.PENDING:
+            raise ValidationError({"status": "این آگهی دیگر در انتظار بررسی نیست. صف را تازه کنید."})
         campaign = request.data.get("campaign")
         campaign_flags = {
             "regular": (False, False),
@@ -669,13 +710,20 @@ class VehicleListingViewSet(ModelViewSet):
         methods=("post",),
         permission_classes=(IsAdminUser,),
     )
+    @transaction.atomic
     def reject(self, request, pk=None):
-        reason = str(request.data.get("reason", "")).strip()
-        if len(reason) < 5:
+        reason = request.data.get("reason", "")
+        if not isinstance(reason, str):
+            raise ValidationError({"reason": "دلیل رد باید متن باشد."})
+        reason = reason.strip()
+        if not 5 <= len(reason) <= 2000:
             raise ValidationError(
-                {"reason": "A rejection reason of at least 5 characters is required."}
+                {"reason": "دلیل رد باید بین ۵ تا ۲۰۰۰ نویسه باشد."}
             )
         listing = self.get_object()
+        listing = VehicleListing.objects.select_for_update().get(pk=listing.pk)
+        if listing.status != VehicleListing.Status.PENDING:
+            raise ValidationError({"status": "این آگهی دیگر در انتظار بررسی نیست. صف را تازه کنید."})
         listing.status = VehicleListing.Status.REJECTED
         listing.rejection_reason = reason
         listing.save(

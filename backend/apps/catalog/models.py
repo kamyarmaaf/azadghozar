@@ -307,6 +307,8 @@ class VehicleListing(TimestampedModel):
         CHAT = "chat", "پیام در آزادگذر"
         BOTH = "both", "تماس و پیام"
 
+    client_submission_id = models.UUIDField(null=True, blank=True, editable=False)
+
     owner = models.ForeignKey(
         "accounts.User",
         on_delete=models.CASCADE,
@@ -375,6 +377,7 @@ class VehicleListing(TimestampedModel):
     description = models.TextField(blank=True)
     price_type = models.CharField(max_length=16, choices=PriceType.choices)
     price = models.PositiveBigIntegerField(null=True, blank=True)
+    original_price = models.PositiveBigIntegerField(null=True, blank=True)
     trade_possible = models.BooleanField(default=False)
     is_instant_sale = models.BooleanField(default=False)
     is_special_sale = models.BooleanField(default=False)
@@ -475,6 +478,11 @@ class VehicleListing(TimestampedModel):
             ),
         ]
         constraints = [
+            models.UniqueConstraint(
+                fields=("owner", "client_submission_id"),
+                condition=models.Q(client_submission_id__isnull=False),
+                name="listing_submission_retry_unique",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(price_type="contact")
@@ -607,9 +615,18 @@ class ListingMessage(models.Model):
     )
     text = models.TextField(max_length=2000)
     created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    client_message_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
         ordering = ("-created_at", "-id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("conversation", "sender", "client_message_id"),
+                condition=models.Q(client_message_id__isnull=False),
+                name="listing_message_retry_unique",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=("conversation", "-created_at", "-id"),

@@ -24,6 +24,7 @@ def health_check(request):
 
 
 urlpatterns = [
+    path("api/v1/operations/", include("apps.operations.urls")),
     path(
         "admin/",
         admin.site.urls,

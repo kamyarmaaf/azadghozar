@@ -76,6 +76,10 @@ export function MyServiceRequestsPanel({
                 <Badge variant="outline" className={statusColors[item.status]}>{item.status_label}</Badge>
               </div>
               <p className="text-sm text-muted-foreground mt-2">{item.vehicle_type} · کد پیگیری: <span dir="ltr">{item.id.slice(0, 8)}</span></p>
+              {item.listing_title && <p className="text-sm mt-2">آگهی: {item.listing_title}</p>}
+              {item.scheduled_for && <p className="text-sm mt-2">نوبت هماهنگ‌شده: {new Date(item.scheduled_for).toLocaleString('fa-IR')}</p>}
+              {item.admin_note && <p className="text-sm mt-2 whitespace-pre-wrap">توضیح پشتیبانی: {item.admin_note}</p>}
+              {item.expert_note && <p className="text-sm mt-2 whitespace-pre-wrap">گزارش کارشناس: {item.expert_note}</p>}
               {item.assigned_expert_name && <p className="text-xs text-muted-foreground mt-1">کارشناس: {item.assigned_expert_name}</p>}
             </div>
             <p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat('fa-IR').format(new Date(item.created_at))}</p>

@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework import serializers
 
+from apps.accounts.services.otp import normalize_phone_number
 from apps.businesses.models import (
     BusinessMembership,
     BusinessProfile,
@@ -90,6 +91,17 @@ class BusinessProfileSerializer(PublicBusinessSerializer):
             "created_at",
             "updated_at",
         )
+
+    def validate_phone(self, value):
+        from apps.businesses.validation import normalize_business_phone
+        return normalize_business_phone(value)
+
+    def validate_postal_code(self, value):
+        from apps.accounts.services.otp import DIGIT_TRANSLATION_TABLE
+        value = value.strip().translate(DIGIT_TRANSLATION_TABLE)
+        if len(value) != 10 or not value.isascii() or not value.isdigit():
+            raise serializers.ValidationError("کد پستی باید ۱۰ رقم باشد.")
+        return value
 
     def validate(self, attrs: dict) -> dict:
         attrs = super().validate(attrs)
@@ -255,12 +267,45 @@ class BusinessProfileSerializer(PublicBusinessSerializer):
         return profile
 
 
+def validate_member_grants(actor, business, attrs):
+    if actor.pk == business.owner_id:
+        return
+    membership = BusinessMembership.objects.filter(
+        business=business, user=actor, status=BusinessMembership.Status.ACTIVE,
+        can_manage_members=True,
+    ).first()
+    if membership is None:
+        raise serializers.ValidationError("دسترسی مدیریت اعضا تغییر کرده است.")
+    for field in ("can_manage_listings", "can_manage_members"):
+        if attrs.get(field) is True and not getattr(membership, field):
+            raise serializers.ValidationError({field: "نمی‌توانید دسترسی‌ای بیشتر از اختیار خود واگذار کنید."})
+
+
+def validate_member_business(user, business):
+    if not user.is_active:
+        raise serializers.ValidationError({"status": "حساب این کاربر غیرفعال است."})
+    if BusinessProfile.objects.filter(owner=user).exclude(pk=business.pk).exists():
+        raise serializers.ValidationError({"phone_number": "این کاربر مالک کسب‌وکار دیگری است."})
+    if BusinessMembership.objects.filter(user=user, status=BusinessMembership.Status.ACTIVE).exclude(business=business).exists():
+        raise serializers.ValidationError({"phone_number": "این کاربر عضو فعال کسب‌وکار دیگری است."})
+
+
 class BusinessMembershipSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source="user.display_name", read_only=True)
     phone_number = serializers.CharField(
         source="user.phone_number",
         read_only=True,
     )
+
+    def validate(self, attrs):
+        business = self.instance.business
+        activating = attrs.get("status", self.instance.status) == BusinessMembership.Status.ACTIVE and self.instance.status != BusinessMembership.Status.ACTIVE
+        grants = {key: value for key, value in attrs.items()
+                  if activating or value != getattr(self.instance, key)}
+        validate_member_grants(self.context["request"].user, business, grants)
+        if attrs.get("status") == BusinessMembership.Status.ACTIVE:
+            validate_member_business(self.instance.user, business)
+        return attrs
 
     class Meta:
         model = BusinessMembership
@@ -293,13 +338,13 @@ class BusinessMembershipCreateSerializer(serializers.Serializer):
     can_manage_members = serializers.BooleanField(default=False)
 
     def validate_phone_number(self, value: str) -> str:
-        return value.strip().replace(" ", "").replace("-", "")
+        return normalize_phone_number(value)
 
     def create(self, validated_data: dict) -> BusinessMembership:
         business: BusinessProfile = self.context["business"]
         actor = self.context["request"].user
         try:
-            user = User.objects.get(
+            user = User.objects.select_for_update().get(
                 phone_number=validated_data.pop("phone_number"),
                 is_active=True,
             )
@@ -311,21 +356,14 @@ class BusinessMembershipCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"phone_number": "مالک کسب‌وکار نیاز به عضویت جداگانه ندارد."}
             )
-        if BusinessMembership.objects.filter(
-            user=user,
-            status=BusinessMembership.Status.ACTIVE,
-        ).exclude(business=business).exists():
-            raise serializers.ValidationError(
-                {"phone_number": "این کاربر عضو فعال کسب‌وکار دیگری است."}
-            )
-        membership, created = BusinessMembership.objects.update_or_create(
-            business=business,
-            user=user,
+        validate_member_grants(actor, business, validated_data)
+        validate_member_business(user, business)
+        if BusinessMembership.objects.filter(business=business, user=user, status=BusinessMembership.Status.ACTIVE).exists():
+            raise serializers.ValidationError({"phone_number": "این کاربر قبلاً عضو تیم است؛ از ویرایش دسترسی استفاده کنید."})
+        membership, _ = BusinessMembership.objects.update_or_create(
+            business=business, user=user,
             defaults={**validated_data, "status": "active", "created_by": actor},
         )
-        if not created and membership.status != BusinessMembership.Status.ACTIVE:
-            membership.status = BusinessMembership.Status.ACTIVE
-            membership.save(update_fields=("status", "updated_at"))
         return membership
 
 

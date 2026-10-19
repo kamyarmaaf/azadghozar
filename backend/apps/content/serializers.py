@@ -73,6 +73,16 @@ class EducationalVideoSerializer(serializers.ModelSerializer):
         return self._absolute_file_url(obj.video)
 
 
+class EducationalVideoSummarySerializer(EducationalVideoSerializer):
+    """Card fields only; the playback URL is loaded with the detail page."""
+
+    class Meta(EducationalVideoSerializer.Meta):
+        fields = tuple(
+            field for field in EducationalVideoSerializer.Meta.fields
+            if field not in {"content", "description", "video_url"}
+        )
+
+
 class FrequentlyAskedQuestionSerializer(serializers.ModelSerializer):
     category_label = serializers.CharField(
         source="get_category_display",
@@ -125,6 +135,16 @@ class ArticleSerializer(serializers.ModelSerializer):
             return ""
         request = self.context.get("request")
         return request.build_absolute_uri(url) if request else url
+
+
+class ArticleSummarySerializer(ArticleSerializer):
+    """Fields needed by public cards, without the article body or SEO detail."""
+
+    class Meta(ArticleSerializer.Meta):
+        fields = tuple(
+            field for field in ArticleSerializer.Meta.fields
+            if field not in {"content", "meta_title", "meta_description"}
+        )
 
 
 class AboutStatisticSerializer(serializers.ModelSerializer):

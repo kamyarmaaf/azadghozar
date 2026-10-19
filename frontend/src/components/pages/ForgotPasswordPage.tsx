@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { normalizeAuthDigits } from '@/lib/auth-input';
+import { useOtpCountdown } from '@/hooks/use-otp-countdown';
 import { confirmPasswordReset, requestPasswordResetOtp } from '@/lib/account-api';
 import { useNavigation } from '@/stores/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -23,22 +25,10 @@ export function ForgotPasswordPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
-  const [countdown, setCountdown] = useState(0);
+  const { seconds: countdown, start: startCountdown } = useOtpCountdown();
+  const busy = useRef(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
-
-  const startCountdown = (seconds = 120) => {
-    setCountdown(seconds);
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
 
   const toPersianNum = (n: number | string) =>
     n.toString().replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[parseInt(d)]);
@@ -51,6 +41,7 @@ export function ForgotPasswordPage() {
 
   const handleRequestCode = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy.current) return;
     setError('');
 
     if (!phone || phone.length < 10) {
@@ -58,6 +49,7 @@ export function ForgotPasswordPage() {
       return;
     }
 
+    busy.current = true;
     setSubmitLoading(true);
     try {
       const result = await requestPasswordResetOtp(phone);
@@ -66,12 +58,14 @@ export function ForgotPasswordPage() {
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'ارسال کد بازیابی ناموفق بود');
     } finally {
+      busy.current = false;
       setSubmitLoading(false);
     }
   };
 
   const handleVerifyAndReset = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy.current) return;
     setError('');
 
     if (!code || code.length !== 6) {
@@ -89,6 +83,7 @@ export function ForgotPasswordPage() {
       return;
     }
 
+    busy.current = true;
     setSubmitLoading(true);
     try {
       await confirmPasswordReset({
@@ -101,12 +96,14 @@ export function ForgotPasswordPage() {
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : 'تغییر رمز عبور ناموفق بود');
     } finally {
+      busy.current = false;
       setSubmitLoading(false);
     }
   };
 
   const handleResend = async () => {
-    if (countdown > 0) return;
+    if (countdown > 0 || busy.current) return;
+    busy.current = true;
     setResendLoading(true);
     setError('');
     try {
@@ -115,6 +112,7 @@ export function ForgotPasswordPage() {
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'ارسال مجدد کد ناموفق بود');
     } finally {
+      busy.current = false;
       setResendLoading(false);
     }
   };
@@ -143,9 +141,10 @@ export function ForgotPasswordPage() {
                       <Phone className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                       <Input
                         id="forgot-phone"
+                        disabled={submitLoading || resendLoading}
                         placeholder="۰۹۱۲۳۴۵۶۷۸۹"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
+                        onChange={(e) => setPhone(normalizeAuthDigits(e.target.value))}
                         className="pr-10"
                         dir="ltr"
                         type="tel"
@@ -160,7 +159,7 @@ export function ForgotPasswordPage() {
                     </div>
                   )}
 
-                  <Button type="submit" disabled={submitLoading} className="w-full h-11 text-base mt-2">
+                  <Button type="submit" disabled={submitLoading || resendLoading} className="w-full h-11 text-base mt-2">
                     {submitLoading ? 'در حال ارسال...' : 'ارسال کد بازیابی'}
                   </Button>
                 </form>
@@ -168,7 +167,7 @@ export function ForgotPasswordPage() {
                 <div className="flex items-center gap-2 mt-5 p-3 rounded-lg bg-amber-50 border border-amber-200">
                   <Mail className="size-4 text-amber-500 flex-shrink-0" />
                   <p className="text-xs text-amber-700 leading-relaxed">
-                    کد بازیابی به شماره موبایل شما ارسال خواهد شد.
+                    اگر حساب فعالی با این شماره وجود داشته باشد، کد بازیابی ارسال می‌شود.
                     اگر به موبایل خود دسترسی ندارید، با پشتیبانی تماس بگیرید.
                   </p>
                 </div>
@@ -207,7 +206,7 @@ export function ForgotPasswordPage() {
                       id="verify-code"
                       placeholder="۱۲۳۴۵۶"
                       value={code}
-                      onChange={(e) => setCode(e.target.value)}
+                      onChange={(e) => setCode(normalizeAuthDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
                       className="h-12 text-center text-xl tracking-[0.5em] font-mono"
                       dir="ltr"
                       maxLength={6}
@@ -281,13 +280,14 @@ export function ForgotPasswordPage() {
                     </div>
                   )}
 
-                  <Button type="submit" disabled={submitLoading} className="w-full h-11 text-base mt-2">
+                  <Button type="submit" disabled={submitLoading || resendLoading} className="w-full h-11 text-base mt-2">
                     {submitLoading ? 'در حال تغییر رمز...' : 'تغییر رمز عبور'}
                   </Button>
                 </form>
 
                 <button
                   type="button"
+                  disabled={submitLoading || resendLoading}
                   onClick={() => { setStep('request'); setError(''); setCode(''); setNewPassword(''); setConfirmPassword(''); }}
                   className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-brand transition-colors mt-4 mx-auto"
                 >

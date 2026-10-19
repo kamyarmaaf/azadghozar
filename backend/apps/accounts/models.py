@@ -258,6 +258,7 @@ class OtpChallenge(models.Model):
 
 class Referral(models.Model):
     class RewardType(models.TextChoices):
+        POINTS = "points", "امتیاز"
         CREDIT = "credit", "اعتبار"
         DISCOUNT = "discount", "تخفیف"
         GIFT = "gift", "هدیه"
@@ -388,3 +389,20 @@ class RoleChangeRequest(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user}: {self.from_role} -> {self.to_role}"
+
+
+class ReferralPointEntry(models.Model):
+    class Reason(models.TextChoices):
+        INVITER = "inviter", "دعوت موفق"
+        INVITEE = "invitee", "ثبت‌نام با کد دعوت"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="referral_points")
+    referral = models.ForeignKey(Referral, on_delete=models.PROTECT, related_name="point_entries")
+    reason = models.CharField(max_length=16, choices=Reason.choices)
+    points = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-id",)
+        constraints = [models.UniqueConstraint(fields=("user", "referral", "reason"), name="unique_referral_point_award")]
+        indexes = [models.Index(fields=("user", "-id"), name="account_point_history_idx")]

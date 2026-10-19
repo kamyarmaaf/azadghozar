@@ -44,7 +44,7 @@ export function BrandsPage() {
   const { brands, loading, error, reload } = useCatalogOptions();
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-6">
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -72,7 +72,7 @@ export function BrandsPage() {
             <Card
               key={brand.id}
               className="py-0 overflow-hidden hover-lift cursor-pointer group"
-              onClick={() => navigateTo('buy', { brands: [brandLabel(brand)] })}
+              onClick={() => navigateTo('brand-detail', { brandSlug: brand.slug })}
             >
               <div className={`bg-gradient-to-br ${brandColors[brandLabel(brand)] || 'from-gray-700 to-gray-500'} p-6 flex items-center justify-center`}>
                 {brand.logo_url ? <OptimizedImage src={brand.logo_url} alt={brandLabel(brand)} width={48} height={48} className="h-12 w-12 object-contain" /> : <span className="text-white font-bold text-xl text-center">{brand.name.split(' ').map((w) => w[0]).join('')}</span>}
@@ -84,7 +84,7 @@ export function BrandsPage() {
                   {toPersianNumber(brand.listing_count)} خودرو
                 </p>
                 <Button variant="ghost" size="sm" className="w-full text-xs mt-2">
-                  مشاهده خودروها
+                  مشاهده برند
                   <ArrowLeft className="size-3" />
                 </Button>
               </div>
@@ -92,6 +92,6 @@ export function BrandsPage() {
           ))}
         </div>
       </div>
-    </main>
+    </section>
   );
 }

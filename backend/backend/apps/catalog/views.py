@@ -427,6 +427,7 @@ class VehicleListingViewSet(ModelViewSet):
                 "mileage",
                 "price_type",
                 "price",
+                "original_price",
                 "is_instant_sale",
                 "is_special_sale",
                 "is_inspected",
@@ -491,6 +492,8 @@ class VehicleListingViewSet(ModelViewSet):
                 view_count=F("view_count") + 1
             )
             instance.refresh_from_db(fields=["view_count"])
+            from apps.operations.views import record_activity
+            record_activity(request, instance, "view")
         return Response(self.get_serializer(instance).data)
 
     @action(

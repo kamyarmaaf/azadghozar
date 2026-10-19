@@ -1,6 +1,6 @@
 from datetime import date, datetime, time, timedelta
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import generics, status
@@ -194,9 +194,9 @@ def managed_listing_filter(user) -> Q:
         can_manage_listings=True,
     ).values("business_id")
     return (
-        Q(owner=user)
-        | Q(business__owner=user)
-        | Q(business_id__in=managed_businesses)
+        Q(listing__owner=user)
+        | Q(listing__business__owner=user)
+        | Q(listing__business_id__in=managed_businesses)
     )
 
 
@@ -283,8 +283,9 @@ class MyListingVisitRequestListView(generics.ListAPIView):
 class MyListingVisitRequestCancelView(APIView):
     permission_classes = (IsAuthenticated,)
 
+    @transaction.atomic
     def post(self, request, request_id):
-        instance = visit_request_queryset().filter(
+        instance = visit_request_queryset().select_for_update(of=("self",)).filter(
             public_id=request_id,
             requester=request.user,
         ).first()
@@ -324,8 +325,10 @@ class ManagedListingVisitRequestDetailView(generics.UpdateAPIView):
     def get_queryset(self):
         return visit_request_queryset().filter(managed_listing_filter(self.request.user))
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
+        instance = ListingVisitRequest.objects.select_for_update().get(pk=instance.pk)
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         updated = serializer.save()

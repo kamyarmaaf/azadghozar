@@ -24,6 +24,15 @@ const drivetrainMap: Record<string, string> = {
   'چهار چرخ متحرک': 'awd',
 };
 
+const specLabels: Record<string, Record<string, string>> = {
+  transmission: { ...Object.fromEntries(Object.entries(transmissionMap).map(([label, value]) => [value, label])), amt: 'نیمه‌اتوماتیک', other: 'سایر' },
+  fuel_type: { ...Object.fromEntries(Object.entries(fuelMap).map(([label, value]) => [value, label])), cng: 'گازسوز', other: 'سایر' },
+  drivetrain: { ...Object.fromEntries(Object.entries(drivetrainMap).map(([label, value]) => [value, label])), other: 'سایر' },
+};
+export function vehicleSpecLabel(kind: 'transmission' | 'fuel_type' | 'drivetrain', value: string, fallback = '—'): string {
+  return specLabels[kind][value] || fallback;
+}
+
 const conditionMap: Record<string, string> = {
   'آکبند': 'new',
   'در حد نو': 'like_new',
@@ -84,6 +93,7 @@ export interface CreateListingInput {
   city: string;
   color: string;
   bodyType: string;
+  submissionKey?: string;
   engine: string;
   transmission: string;
   fuelType: string;
@@ -98,6 +108,7 @@ export interface CreateListingInput {
   description: string;
   priceType: string;
   price: string;
+  originalPrice?: string;
   tradePossible: string;
   contactNumber: string;
   contactPreference: string;
@@ -173,6 +184,7 @@ export interface VehicleListing {
   price_type: string;
   price_type_label: string;
   price: number | null;
+  original_price?: number | null;
   trade_possible: boolean;
   is_instant_sale: boolean;
   is_special_sale: boolean;
@@ -204,6 +216,7 @@ export interface AdminPendingListing {
   trim_name: string;
   production_year: number;
   price: number | null;
+  original_price?: number | null;
   created_at: string;
   cover_image: string | null;
 }
@@ -239,6 +252,7 @@ export interface PublicListingSummary {
   mileage: number;
   price_type: string;
   price: number | null;
+  original_price?: number | null;
   is_instant_sale: boolean;
   is_special_sale: boolean;
   is_inspected: boolean;
@@ -263,6 +277,7 @@ export interface ComparisonCandidate {
   price_type: string;
   price_type_label: string;
   price: number | null;
+  original_price?: number | null;
   cover_image: string | null;
 }
 
@@ -297,6 +312,7 @@ export interface ComparisonListing {
   price_type: string;
   price_type_label: string;
   price: number | null;
+  original_price?: number | null;
   is_inspected: boolean;
   cover_image: string | null;
 }
@@ -308,6 +324,7 @@ export interface CursorPage<T> {
 }
 
 export interface ListingQuery {
+  signal?: AbortSignal;
   page?: number;
   pageSize?: number;
   mine?: boolean;
@@ -392,6 +409,7 @@ export async function fetchVehicleListings(
   const suffix = params.size ? `?${params.toString()}` : '';
   return apiRequest<PaginatedListings | PaginatedListingSummaries>(`/catalog/listings/${suffix}`, {
     authenticated: query.authenticated ?? query.mine ?? false,
+    signal: query.signal,
   });
 }
 
@@ -461,8 +479,8 @@ export function comparisonImageUrl(
   return listing.cover_image || '/images/car-1.jpg';
 }
 
-export async function fetchListingFavorites(): Promise<PaginatedFavorites> {
-  return apiRequest<PaginatedFavorites>('/catalog/favorites/?page_size=100', {
+export async function fetchListingFavorites(page = 1): Promise<PaginatedFavorites> {
+  return apiRequest<PaginatedFavorites>(`/catalog/favorites/?page_size=100&page=${page}`, {
     authenticated: true,
   });
 }
@@ -554,13 +572,16 @@ function buildListingFormData(input: CreateListingInput): FormData {
     description: input.description,
     price_type: input.priceType,
     price: numericValue(input.price),
+    original_price: numericValue(input.originalPrice || ""),
     trade_possible: input.tradePossible === 'yes' ? 'true' : 'false',
     contact_number: input.contactNumber,
     contact_preference: input.contactPreference,
   };
 
   Object.entries(fields).forEach(([key, value]) => {
-    if (value !== '') body.append(key, value);
+    const nullable = ['price', 'insurance_months', 'original_price'];
+    const clearable = ['trim_name', 'free_zone', 'engine_description', 'description', ...nullable];
+    if (value !== '' || clearable.includes(key)) body.append(key, value);
   });
   input.images.forEach((image) => {
     body.append('images', image.file, image.file.name);
@@ -575,6 +596,7 @@ export async function createVehicleListing(
   return apiRequest<CreatedListing>('/catalog/listings/', {
     method: 'POST',
     authenticated: true,
+    headers: input.submissionKey ? { 'Idempotency-Key': input.submissionKey } : undefined,
     body: buildListingFormData(input),
   });
 }
@@ -584,6 +606,7 @@ export async function updateVehicleListing(
   input: UpdateListingInput,
 ): Promise<VehicleListing> {
   const body = buildListingFormData(input);
+  if (input.retainedImageIds.length === 0) body.append('clear_existing_images', 'true');
   input.retainedImageIds.forEach((imageId) => {
     body.append('retained_image_ids', String(imageId));
   });

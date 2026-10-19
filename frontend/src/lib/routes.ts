@@ -143,6 +143,12 @@ function addValue(params: URLSearchParams, key: string, value: unknown): void {
   params.append(key, String(value));
 }
 
+const buyFilterFields = [
+  'plateType', 'singleBrand', 'model', 'yearMin', 'yearMax', 'priceMin', 'priceMax',
+  'mileageMin', 'mileageMax', 'body', 'color', 'transmission', 'fuel', 'condition',
+  'sellerType', 'instantSale', 'specialSale', 'inspected', 'sortBy', 'page',
+] as const;
+
 function buildBuyQuery(data: Record<string, unknown>, params: URLSearchParams): void {
   addValue(params, 'q', data.search);
   const brands = Array.isArray(data.brands) ? data.brands : [];
@@ -157,6 +163,10 @@ function buildBuyQuery(data: Record<string, unknown>, params: URLSearchParams): 
   addValue(params, 'mileage', data.mileageRange);
   addValue(params, 'min_price', data.minPrice);
   addValue(params, 'max_price', data.maxPrice);
+  const filters = data.listingFilters;
+  if (filters && typeof filters === 'object') {
+    for (const key of buyFilterFields) addValue(params, key === 'body' ? 'bodyFilter' : key, (filters as Record<string, unknown>)[key]);
+  }
 }
 
 export function buildPageUrl(page: PageId, data: Record<string, unknown> = {}): string {
@@ -168,11 +178,14 @@ export function buildPageUrl(page: PageId, data: Record<string, unknown> = {}): 
   if (page === 'brand-detail' && data.brandSlug) pathname = `/brands/${segment(data.brandSlug)}`;
   if (page === 'dealership-detail' && data.businessSlug) pathname = `/agencies/${segment(data.businessSlug)}`;
   if (page === 'gallery-detail' && data.businessSlug) pathname = `/galleries/${segment(data.businessSlug)}`;
-  if (page === 'video-detail' && data.videoId) pathname = `/videos/${segment(data.videoId)}`;
-  if (page === 'article-detail' && data.articleId) pathname = `/magazine/${segment(data.articleId)}`;
+  const videoSlug = data.videoSlug ?? data.videoId;
+  const articleSlug = data.articleSlug ?? data.articleId;
+  if (page === 'video-detail' && videoSlug) pathname = `/videos/${segment(videoSlug)}`;
+  if (page === 'article-detail' && articleSlug) pathname = `/magazine/${segment(articleSlug)}`;
 
   const params = new URLSearchParams();
   if (page === 'buy') buildBuyQuery(data, params);
+  if (['services', 'inspection'].includes(page)) addValue(params, 'listing', data.listingId);
   if (page === 'register') {
     if (registrationTypes.has(String(data.registrationType))) addValue(params, 'type', data.registrationType);
     addValue(params, 'ref', data.referralCode);
@@ -199,6 +212,12 @@ function buyData(params: URLSearchParams): Record<string, unknown> | null {
   const maxPrice = Number(params.get('max_price'));
   if (params.has('min_price') && Number.isSafeInteger(minPrice) && minPrice >= 0) data.minPrice = minPrice;
   if (params.has('max_price') && Number.isSafeInteger(maxPrice) && maxPrice >= 0) data.maxPrice = maxPrice;
+  const filters: Record<string, string> = {};
+  for (const key of buyFilterFields) {
+    const value = params.get(key === 'body' ? 'bodyFilter' : key);
+    if (value !== null && value.length <= 100) filters[key] = value;
+  }
+  if (Object.keys(filters).length) data.listingFilters = filters;
   return Object.keys(data).length ? data : null;
 }
 
@@ -211,8 +230,8 @@ export function parsePageLocation(pathname: string, search = ''): RouteLocation 
     [/^\/brands\/([^/]+)$/, 'brand-detail', 'brandSlug'],
     [/^\/(?:agencies|dealerships)\/([^/]+)$/, 'dealership-detail', 'businessSlug'],
     [/^\/galleries\/([^/]+)$/, 'gallery-detail', 'businessSlug'],
-    [/^\/videos\/([^/]+)$/, 'video-detail', 'videoId'],
-    [/^\/(?:magazine|blog)\/([^/]+)$/, 'article-detail', 'articleId'],
+    [/^\/videos\/([^/]+)$/, 'video-detail', 'videoSlug'],
+    [/^\/(?:magazine|blog)\/([^/]+)$/, 'article-detail', 'articleSlug'],
   ];
   for (const [pattern, page, key] of dynamicRoutes) {
     const match = path.match(pattern);
@@ -221,6 +240,7 @@ export function parsePageLocation(pathname: string, search = ''): RouteLocation 
 
   const page = pathPages.get(path) || 'home';
   if (page === 'buy') return { page, data: buyData(params) };
+  if (['services', 'inspection'].includes(page) && Number(params.get('listing')) > 0) return { page, data: { listingId: Number(params.get('listing')) } };
   if (page === 'register') {
     const type = params.get('type');
     const ref = params.get('ref');
@@ -241,14 +261,14 @@ export function parseLegacyHash(hash: string): RouteLocation | null {
   const params = new URLSearchParams(query);
   const listingId = params.get('id');
   const businessSlug = params.get('slug');
-  const brandSlug = params.get('brand');
-  const videoSlug = params.get('video');
-  const articleSlug = params.get('article');
+  const brandSlug = params.get('brand') || params.get('slug');
+  const videoSlug = params.get('video') || params.get('slug');
+  const articleSlug = params.get('article') || params.get('slug');
   if (listingId && ['vehicle-details', 'sell'].includes(page)) return { page, data: { vehicleId: listingId } };
   if (businessSlug && ['gallery-detail', 'dealership-detail'].includes(page)) return { page, data: { businessSlug } };
   if (brandSlug && page === 'brand-detail') return { page, data: { brandSlug } };
-  if (videoSlug && page === 'video-detail') return { page, data: { videoId: videoSlug } };
-  if (articleSlug && page === 'article-detail') return { page, data: { articleId: articleSlug } };
+  if (videoSlug && page === 'video-detail') return { page, data: { videoSlug } };
+  if (articleSlug && page === 'article-detail') return { page, data: { articleSlug } };
   if (page === 'register') {
     const type = params.get('type');
     const ref = params.get('ref');

@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[4770],{4770:(e,l,a)=>{a.r(l),a.d(l,{GalleriesPage:()=>t});var i=a(58760),r=a(70357);function t(){return(0,i.jsx)(r.Z,{kind:"gallery",detailPage:"gallery-detail",title:"نمایشگاه‌های تأییدشده آزادگذر",description:"فهرست واقعی نمایشگاه‌ها با آگهی‌های فعال و اطلاعات به‌روز"})}}}]);

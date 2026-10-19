@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Building2, Loader2, Mail, MapPin, Phone, Save, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -60,22 +60,9 @@ export function ProfileSettingsForm({ mode = 'personal' }: ProfileSettingsFormPr
     );
   }
 
-  const profileRevision = [
-    currentUser.firstName,
-    currentUser.lastName,
-    currentUser.email,
-    currentUser.province,
-    currentUser.city,
-    currentUser.address,
-    currentUser.preferredContactMethod,
-    currentUser.businessName,
-    currentUser.businessPhone,
-    currentUser.businessDescription,
-  ].join('|');
-
   return (
     <ProfileSettingsEditor
-      key={profileRevision}
+      key={`${currentUser.id}:${mode}`}
       mode={mode}
       currentUser={currentUser}
     />
@@ -87,8 +74,17 @@ function ProfileSettingsEditor({
   currentUser,
 }: ProfileSettingsFormProps & { currentUser: AuthUser }) {
   const updateProfile = useAuth((state) => state.updateProfile);
-  const isLoading = useAuth((state) => state.isLoading);
+  const [isLoading, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [form, setForm] = useState<ProfileFormState>(() => userToForm(currentUser));
+  const [dirty, setDirty] = useState<Set<keyof ProfileFormState>>(() => new Set());
+  useEffect(() => {
+    setForm(previous => {
+      const next = userToForm(currentUser);
+      for (const key of dirty) Object.assign(next, { [key]: previous[key] });
+      return next;
+    });
+  }, [currentUser, dirty]);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const updateField = <K extends keyof ProfileFormState>(
@@ -96,11 +92,13 @@ function ProfileSettingsEditor({
     value: ProfileFormState[K],
   ) => {
     setForm((previous) => ({ ...previous, [field]: value }));
+    setDirty(previous => new Set([...previous, field]));
     setMessage(null);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saveLock.current) return;
     setMessage(null);
 
     if (!form.firstName.trim() && !form.lastName.trim()) {
@@ -112,33 +110,29 @@ function ProfileSettingsEditor({
       return;
     }
 
+    saveLock.current = true;
+    setSaving(true);
     try {
-      await updateProfile({
-        firstName: form.firstName.trim(),
-        lastName: form.lastName.trim(),
-        email: form.email.trim(),
-        province: form.province.trim(),
-        city: form.city.trim(),
-        address: form.address.trim(),
-        preferredContactMethod: form.preferredContactMethod,
-        ...(mode === 'business' && {
-          businessName: form.businessName.trim(),
-          businessPhone: form.businessPhone.trim(),
-          businessDescription: form.businessDescription.trim(),
-        }),
-      });
+      const changes = Object.fromEntries([...dirty]
+        .filter(field => mode === 'business' || !field.startsWith('business'))
+        .map(field => [field, form[field].trim()]));
+      const saved = await updateProfile(changes);
+      setDirty(new Set());
+      setForm(userToForm(saved));
       setMessage({ type: 'success', text: 'اطلاعات پروفایل با موفقیت ذخیره شد.' });
     } catch (error) {
       setMessage({
         type: 'error',
         text: error instanceof Error ? error.message : 'ذخیره اطلاعات انجام نشد.',
       });
-    }
+    } finally { saveLock.current = false; setSaving(false); }
   };
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <ProfilePhotoUploader />
+      <fieldset disabled={isLoading} className="space-y-6">
+      {['gallery', 'agency'].includes(currentUser.role) && <p className="text-xs text-muted-foreground">استان، شهر و آدرس با اطلاعات کسب‌وکار مشترک است؛ تغییر آن‌ها برای کسب‌وکار تأییدشده نیاز به بررسی مجدد مدیریت دارد.</p>}
       {mode === 'business' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="flex flex-col gap-2">
@@ -303,10 +297,11 @@ function ProfileSettingsEditor({
         </p>
       )}
 
-      <Button type="submit" disabled={isLoading} className="gap-2">
+      <Button type="submit" disabled={isLoading || dirty.size === 0} className="gap-2">
         {isLoading ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
         ذخیره تغییرات
       </Button>
+      </fieldset>
     </form>
   );
 }

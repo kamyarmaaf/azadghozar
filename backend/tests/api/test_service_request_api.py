@@ -267,3 +267,78 @@ def test_admin_cursor_page_query_count_is_constant(
     assert response.status_code == 200
     assert len(response.data["results"]) == 20
     assert response.data["next"] is not None
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_note_only_updates_notify_and_preserve_completion(api_client, staff_user, buyer_user):
+    from django.utils import timezone
+    from apps.operations.models import Notification
+
+    expert = create_expert()
+    completed_at = timezone.now()
+    item = create_request(requester=buyer_user, assigned_expert=expert,
+                          status="completed", completed_at=completed_at)
+    api_client.force_authenticate(staff_user)
+    url = reverse("service_requests:admin-detail", kwargs={"request_id": item.public_id})
+    assert api_client.patch(url, {"admin_note": "Follow up result"}, format="json").status_code == 200
+    item.refresh_from_db()
+    assert item.completed_at == completed_at
+    assert ServiceRequestEvent.objects.filter(service_request=item).count() == 1
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    assert api_client.patch(url, {"admin_note": "Follow up result"}, format="json").status_code == 200
+    assert Notification.objects.filter(user=buyer_user).count() == 1
+    api_client.force_authenticate(buyer_user)
+    response = api_client.get(reverse("service_requests:mine"))
+    assert response.data["results"][0]["admin_note"] == "Follow up result"
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_closed_schedule_and_reassigned_expert_are_protected(staff_user):
+    from datetime import timedelta
+    from django.utils import timezone
+    from rest_framework.exceptions import PermissionDenied, ValidationError
+    from apps.service_requests.services import update_service_request
+
+    expert = create_expert()
+    other = create_expert("+989121111998")
+    item = create_request(assigned_expert=expert, status="cancelled",
+                          scheduled_for=timezone.now() + timedelta(days=1))
+    for changes in ({"scheduled_for": None}, {"assigned_expert": other}):
+        with pytest.raises(ValidationError):
+            update_service_request(request_id=item.pk, changes=changes, actor=staff_user)
+    item.status = "assigned"
+    item.assigned_expert = other
+    item.save()
+    with pytest.raises(PermissionDenied):
+        update_service_request(request_id=item.pk, changes={"expert_note": "stale access"}, actor=expert)
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("note", [None, "", "   "])
+def test_expert_cannot_complete_without_report(api_client, note):
+    expert = create_expert()
+    item = create_request(assigned_expert=expert, status="in_progress")
+    api_client.force_authenticate(expert)
+    payload = {"status": "completed"}
+    if note is not None:
+        payload["expert_note"] = note
+    response = api_client.patch(reverse("service_requests:expert-detail", kwargs={"request_id": item.public_id}), payload, format="json")
+    assert response.status_code == 400
+    assert "expert_note" in response.data
+    item.refresh_from_db()
+    assert item.status == "in_progress"
+    assert item.completed_at is None
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_expert_can_complete_with_existing_report(api_client):
+    expert = create_expert()
+    item = create_request(assigned_expert=expert, status="in_progress", expert_note="گزارش ثبت‌شده")
+    api_client.force_authenticate(expert)
+    response = api_client.patch(reverse("service_requests:expert-detail", kwargs={"request_id": item.public_id}), {"status": "completed"}, format="json")
+    assert response.status_code == 200
+    assert response.data["expert_note"] == "گزارش ثبت‌شده"
+    assert response.data["completed_at"] is not None

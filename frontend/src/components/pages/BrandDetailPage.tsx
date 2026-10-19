@@ -29,19 +29,20 @@ export function BrandDetailPage() {
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     if (!brandSlug) {
       return () => controller.abort();
     }
-    const timer = window.setTimeout(() => setLoading(true), 0);
+    const timer = window.setTimeout(() => { setLoading(true); setError(''); }, 0);
     void fetchCatalogBrand(brandSlug, controller.signal)
       .then(async (brandResult) => {
         const title = displayName(brandResult);
         const [modelResults, listingPage] = await Promise.all([
           fetchCatalogModels(brandResult.slug, controller.signal),
-          fetchVehicleListings({ brand: title, page: 1, pageSize: 12, summary: true }),
+          fetchVehicleListings({ brand: title, page: 1, pageSize: 12, summary: true, signal: controller.signal }),
         ]);
         if (controller.signal.aborted) return;
         setBrand(brandResult);
@@ -61,7 +62,7 @@ export function BrandDetailPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [brandSlug]);
+  }, [brandSlug, retry]);
 
   if (!brandSlug) {
     return (
@@ -80,6 +81,7 @@ export function BrandDetailPage() {
     return (
       <div className="mx-auto max-w-xl px-4 py-20 text-center">
         <p className="mb-4 text-red-700">{error || 'برند پیدا نشد.'}</p>
+        <Button className="mb-3" variant="outline" onClick={() => setRetry((value) => value + 1)}>تلاش دوباره</Button>
         <Button onClick={() => navigateTo('brands')}>بازگشت به برندها</Button>
       </div>
     );
@@ -87,7 +89,7 @@ export function BrandDetailPage() {
 
   const title = displayName(brand);
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 py-7">
         <Button variant="ghost" className="mb-4" onClick={() => navigateTo('brands')}>بازگشت به برندها</Button>
 
@@ -150,6 +152,6 @@ export function BrandDetailPage() {
           )}
         </section>
       </div>
-    </main>
+    </section>
   );
 }

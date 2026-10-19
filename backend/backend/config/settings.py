@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "apps.catalog.apps.CatalogConfig",
     "apps.content.apps.ContentConfig",
     "apps.service_requests.apps.ServiceRequestsConfig",
+    "apps.operations.apps.OperationsConfig",
 ]
 
 
@@ -280,6 +281,11 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": False,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
+
+# SMS.ir V2 verification templates (secrets must remain server-side).
+SMSIR_API_KEY = os.getenv("SMSIR_API_KEY", "")
+SMSIR_TEMPLATE_ID = os.getenv("SMSIR_TEMPLATE_ID", "")
+SMSIR_CODE_PARAMETER = os.getenv("SMSIR_CODE_PARAMETER", "code")
 
 OTP_CONSOLE_MODE = os.getenv(
     "OTP_CONSOLE_MODE",

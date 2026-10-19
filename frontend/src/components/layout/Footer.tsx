@@ -1,4 +1,6 @@
 'use client';
+import { NewsletterForm } from './NewsletterForm';
+import { usePublicConfiguration } from '@/hooks/use-public-configuration';
 
 import {
   ChevronLeft,
@@ -51,6 +53,7 @@ const navigationSections: FooterSection[] = [
 ];
 
 export function Footer() {
+  const config = usePublicConfiguration();
   const { navigateTo } = useNavigation();
 
   return (
@@ -64,7 +67,7 @@ export function Footer() {
             <div className="flex items-center gap-3 mb-4">
               <OptimizedImage src="/logo.png" alt="آزاد گذر" width={160} height={52} sizes="120px" className="h-10 w-auto object-contain" />
               <h3 className="text-xl font-bold">
-                <span className="text-gradient">آزاد گذر</span>
+                <span className="text-gradient">{config?.settings.site_name || 'آزاد گذر'}</span>
               </h3>
             </div>
             <p className="text-white/50 text-sm leading-7 mb-2">
@@ -101,7 +104,10 @@ export function Footer() {
 
         {/* Newsletter: collecting email without saving is intentionally disabled. */}
         <div className="mt-12 pt-8 border-t border-white/10">
-          <p className="text-sm text-white/70">خبرنامه: به‌زودی — ثبت ایمیل تا زمان راه‌اندازی سرویس غیرفعال است.</p>
+          {config?.settings.announcement && <p className="text-white/80 mb-4">{config.settings.announcement}</p>}
+          {config?.settings.support_phone && <a className="block text-white/80 mb-3" href={`tel:${config.settings.support_phone}`}>پشتیبانی: {config.settings.support_phone}</a>}
+          {config?.settings.support_email && <a className="block text-white/80 mb-3" href={`mailto:${config.settings.support_email}`}>{config.settings.support_email}</a>}
+          {config?.settings.newsletter_enabled !== false && <NewsletterForm />}
         </div>
       </div>
 
@@ -110,7 +116,7 @@ export function Footer() {
         <div className="container mx-auto px-6 py-4">
           <div className="flex flex-col md:flex-row items-center justify-between gap-2 text-xs text-white/30">
             <p>تمامی حقوق مادی و معنوی این وب‌سایت متعلق به آزاد گذر می‌باشد.</p>
-            <p>آزاد گذر</p>
+            <p>{config?.settings.site_name || 'آزاد گذر'}</p>
           </div>
         </div>
       </div>

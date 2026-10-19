@@ -21,12 +21,14 @@ interface PublicListingCardProps {
   listing: VehicleListing | PublicListingSummary;
   emphasis?: 'instant' | 'special' | 'default';
   compact?: boolean;
+  homeVariant?: 'instant' | 'latest';
 }
 
 export function PublicListingCard({
   listing,
   emphasis = 'default',
   compact = false,
+  homeVariant,
 }: PublicListingCardProps) {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
@@ -83,8 +85,9 @@ export function PublicListingCard({
           ? 'فروش ویژه'
           : '';
 
+  const discount = listing.original_price && listing.price !== null && listing.original_price > listing.price ? Math.round((1 - listing.price / listing.original_price) * 100) : 0;
   return (
-    <Card className="py-0 overflow-hidden hover-lift group h-full">
+    <Card data-home-card={homeVariant} className="py-0 overflow-hidden hover-lift group h-full">
       <div className={`relative overflow-hidden bg-muted ${compact ? 'h-48' : 'aspect-[16/10]'}`}>
         <OptimizedImage
           src={listingImageUrl(listing)}
@@ -103,6 +106,7 @@ export function PublicListingCard({
           )}
           {listing.is_inspected && <Badge className="bg-success text-white">کارشناسی شده</Badge>}
         </div>
+        {discount > 0 && <span className="absolute top-3 right-3 rounded-full bg-white/95 px-3 py-1 text-xs text-brand">{toPersianNumber(discount)}٪ تخفیف</span>}
         <button
           type="button"
           aria-label={isFavorite ? 'حذف از علاقه‌مندی‌ها' : 'افزودن به علاقه‌مندی‌ها'}
@@ -146,6 +150,7 @@ export function PublicListingCard({
         <div className="flex items-center justify-between pt-2 border-t gap-2">
           <div>
             <p className="text-xs text-muted-foreground">قیمت</p>
+            {discount > 0 && <del className="text-xs text-muted-foreground">{formatPrice(listing.original_price!)}</del>}
             <p className="font-bold text-sm text-brand">
               {listing.price === null ? 'تماس بگیرید' : formatPrice(listing.price)}
             </p>
@@ -155,7 +160,7 @@ export function PublicListingCard({
             variant="outline"
             onClick={() => navigateTo('vehicle-details', { vehicleId: listing.id })}
           >
-            جزئیات
+            {homeVariant ? 'مشاهده' : 'جزئیات'}
           </Button>
         </div>
       </div>

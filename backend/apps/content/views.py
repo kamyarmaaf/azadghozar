@@ -26,8 +26,10 @@ from apps.content.pagination import (
 )
 from apps.content.serializers import (
     EducationalVideoSerializer,
+    EducationalVideoSummarySerializer,
     FrequentlyAskedQuestionSerializer,
     ArticleSerializer,
+    ArticleSummarySerializer,
     AboutPageSerializer,
     ContactMessageCreateSerializer,
     ContactPageSerializer,
@@ -140,6 +142,12 @@ class EducationalVideoViewSet(
     pagination_class = EducationalVideoPagination
     lookup_field = "slug"
 
+    def uses_summary(self):
+        return self.action == "list" and self.request.query_params.get("summary") == "1"
+
+    def get_serializer_class(self):
+        return EducationalVideoSummarySerializer if self.uses_summary() else EducationalVideoSerializer
+
     def get_queryset(self):
         queryset = EducationalVideo.objects.filter(
             is_published=True,
@@ -155,6 +163,8 @@ class EducationalVideoViewSet(
                 | Q(description__icontains=query)
                 | Q(author__icontains=query)
             )
+        if self.uses_summary():
+            queryset = queryset.defer("content", "description", "video")
         return queryset
 
     def retrieve(self, request, *args, **kwargs):
@@ -215,6 +225,12 @@ class ArticleViewSet(
     pagination_class = ArticlePagination
     lookup_field = "slug"
 
+    def uses_summary(self):
+        return self.action == "list" and self.request.query_params.get("summary") == "1"
+
+    def get_serializer_class(self):
+        return ArticleSummarySerializer if self.uses_summary() else ArticleSerializer
+
     def get_queryset(self):
         queryset = Article.objects.filter(
             is_published=True,
@@ -231,6 +247,8 @@ class ArticleViewSet(
                 | Q(content__icontains=query)
                 | Q(author__icontains=query)
             )
+        if self.uses_summary():
+            queryset = queryset.defer("content", "meta_title", "meta_description")
         return queryset
 
     def retrieve(self, request, *args, **kwargs):

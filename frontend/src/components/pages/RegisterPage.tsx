@@ -235,7 +235,7 @@ export function RegisterPage() {
     if (typeof window === 'undefined') return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(window.location.hash.split('?')[1]);
+      const params = new URLSearchParams(window.location.search);
       const requestedType = pageData?.registrationType ?? params.get('type');
       if (isRegistrationAccountType(requestedType)) {
         setSelectedRole(requestedType);
@@ -598,7 +598,7 @@ export function RegisterPage() {
                   <Label className="text-sm font-medium text-foreground">کد دعوت (اختیاری)</Label>
                 </div>
                 <p className="text-xs text-muted-foreground mb-3 leading-5">
-                  اگر با کد دعوت دوستتان ثبت‌نام می‌کنید، اینجا وارد کنید تا هر دو تخفیف بگیرید!
+                  اگر کد دعوت دارید، اینجا وارد و تأیید کنید؛ پس از ثبت‌نام و تأیید موبایل، امتیاز دعوت طبق قوانین فعلی ثبت می‌شود.
                 </p>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
@@ -637,7 +637,7 @@ export function RegisterPage() {
                       کد معتبر است — از طرف <span className="font-bold">{referralName}</span>
                     </span>
                     <Gift className="size-4 text-gold shrink-0" />
-                    <span className="text-xs font-medium text-gold-dark">+۵۰۰,۰۰۰ تومان تخفیف</span>
+                    <span className="text-xs font-medium text-gold-dark">امتیاز پس از تأیید موبایل</span>
                   </div>
                 )}
                 {referralError && !referralVerified && (
@@ -975,7 +975,7 @@ export function RegisterPage() {
                 <div className="flex items-center gap-2 p-3 rounded-xl bg-gold/10 border border-gold/30">
                   <Gift className="size-5 text-gold shrink-0" />
                   <div className="flex-1 min-w-0">
-                    <span className="block text-sm font-medium text-foreground">تخفیف دعوت فعال شد!</span>
+                    <span className="block text-sm font-medium text-foreground">کد دعوت تأیید شد</span>
                     <span className="block text-xs text-muted-foreground">کد {referralCode} — {referralName}</span>
                   </div>
                   <button

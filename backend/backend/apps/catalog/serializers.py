@@ -380,6 +380,7 @@ class VehicleListingSummarySerializer(
             "mileage",
             "price_type",
             "price",
+            "original_price",
             "is_instant_sale",
             "is_special_sale",
             "is_inspected",
@@ -614,6 +615,7 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "price_type",
             "price_type_label",
             "price",
+            "original_price",
             "trade_possible",
             "is_instant_sale",
             "is_special_sale",
@@ -731,6 +733,12 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             )
         if price_type == VehicleListing.PriceType.CONTACT:
             attrs["price"] = None
+
+        original = attrs.get("original_price", self.instance.original_price if self.instance else None)
+        if price_type == VehicleListing.PriceType.CONTACT:
+            attrs["original_price"] = None
+        elif original is not None and (price is None or original <= price):
+            raise serializers.ValidationError({"original_price": "قیمت قبل از تخفیف باید بیشتر از قیمت فعلی باشد."})
 
         if self.instance is None:
             if retained_image_ids:

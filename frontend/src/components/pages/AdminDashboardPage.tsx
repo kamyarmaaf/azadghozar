@@ -1,4 +1,5 @@
 'use client';
+import { ContentManagementPanel, SystemSettingsPanel } from '@/components/dashboard/ContentManagementPanel';
 
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
 import {
@@ -9,6 +10,8 @@ import {
   type AdminPendingListing,
   type ListingCampaign,
 } from '@/lib/listing-api';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Textarea } from '@/components/ui/textarea';
 import { OptimizedImage } from '@/components/ui/optimized-image';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -115,12 +118,29 @@ export function AdminDashboardPage() {
   const currentUser = useAuth((state) => state.currentUser);
   const hasHydrated = useAuth((state) => state._hasHydrated);
   const canManage = hasHydrated && currentUser?.role === 'admin';
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const activeTabRef = useRef('dashboard');
+  const roleController = useRef<AbortController | null>(null);
+  const roleVersion = useRef(0);
+  const listingController = useRef<AbortController | null>(null);
+  const changeTab = (value: string) => {
+    activeTabRef.current = value;
+    setActiveTab(value);
+  };
   const [roleRequests, setRoleRequests] = useState<RoleChangeRequest[]>([]);
   const [roleNext, setRoleNext] = useState<string | null>(null);
   const [roleRequestsLoading, setRoleRequestsLoading] = useState(true);
-  const [roleMoreLoading, setRoleMoreLoading] = useState(false);
+  const [rolePrevious, setRolePrevious] = useState<string | null>(null);
+  const [roleCursor, setRoleCursor] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [roleRequestError, setRoleRequestError] = useState('');
+  const [roleReview, setRoleReview] = useState<{ request: RoleChangeRequest; action: 'approve' | 'reject' } | null>(null);
+  const [roleNote, setRoleNote] = useState('');
+  const [roleReviewError, setRoleReviewError] = useState('');
+  const openRoleReview = (id: string, action: 'approve' | 'reject') => {
+    const request = roleRequests.find((item) => item.id === id);
+    if (request) { setRoleReview({ request, action }); setRoleNote(''); setRoleReviewError(''); }
+  };
   const [pendingListings, setPendingListings] = useState<AdminPendingListing[]>([]);
   const [listingCursorUrl, setListingCursorUrl] = useState<string | null>(null);
   const [listingNext, setListingNext] = useState<string | null>(null);
@@ -129,42 +149,50 @@ export function AdminDashboardPage() {
   const [listingsLoading, setListingsLoading] = useState(true);
   const [listingActionId, setListingActionId] = useState<number | null>(null);
   const [listingsError, setListingsError] = useState('');
+  const [rejectId, setRejectId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState('');
+  const openReject = (id: number) => {
+    setRejectId(id);
+    setRejectReason('');
+    setRejectError('');
+  };
 
-  const loadPendingRequests = useCallback(async () => {
+  const loadPendingRequests = useCallback(async (url: string | null) => {
+    if (activeTabRef.current !== 'role-requests') return;
+    roleController.current?.abort();
+    const controller = new AbortController();
+    roleController.current = controller;
+    const version = ++roleVersion.current;
     setRoleRequestsLoading(true);
+    setRoleRequestError('');
     try {
-      const response = await fetchPendingRoleChanges();
+      const response = await fetchPendingRoleChanges({ nextUrl: url || undefined, signal: controller.signal });
+      if (controller.signal.aborted || roleVersion.current !== version) return;
       setRoleRequests(response.requests);
       setRoleNext(response.next);
-      setRoleRequestError('');
+      setRolePrevious(response.previous);
+      // Concurrent reviews may empty the last page; return to an available page.
+      if (url && response.requests.length === 0) setRoleCursor(response.previous || null);
     } catch (error) {
-      setRoleRequestError(
-        error instanceof Error ? error.message : 'خطا در دریافت درخواست‌ها',
-      );
+      if (!controller.signal.aborted && roleVersion.current === version) setRoleRequestError(error instanceof Error ? error.message : 'خطا در دریافت درخواست‌ها');
     } finally {
-      setRoleRequestsLoading(false);
+      if (!controller.signal.aborted && roleVersion.current === version) setRoleRequestsLoading(false);
     }
   }, []);
 
-  const loadMoreRoleRequests = async () => {
-    if (!roleNext || roleMoreLoading) return;
-    setRoleMoreLoading(true);
-    try {
-      const response = await fetchPendingRoleChanges({ nextUrl: roleNext });
-      setRoleRequests((current) => {
-        const seen = new Set(current.map((request) => request.id));
-        return [...current, ...response.requests.filter((request) => !seen.has(request.id))];
-      });
-      setRoleNext(response.next);
-      setRoleRequestError('');
-    } catch (error) {
-      setRoleRequestError(error instanceof Error ? error.message : 'دریافت ادامه درخواست‌ها انجام نشد.');
-    } finally {
-      setRoleMoreLoading(false);
-    }
+  const changeRolePage = (url: string | null) => {
+    if (!url || roleRequestsLoading || actionLoading) return;
+    setRoleRequestsLoading(true);
+    setRoleReview(null);
+    setRoleCursor(url);
   };
 
   const loadPendingListings = useCallback(async (nextUrl: string | null) => {
+    if (!['dashboard', 'listings'].includes(activeTabRef.current)) return;
+    listingController.current?.abort();
+    const controller = new AbortController();
+    listingController.current = controller;
     const requestVersion = ++listingRequestVersion.current;
     setListingsLoading(true);
     setPendingListings([]);
@@ -172,35 +200,37 @@ export function AdminDashboardPage() {
     setListingPrevious(null);
     setListingsError('');
     try {
-      const response = await fetchAdminPendingListings({ nextUrl });
-      if (listingRequestVersion.current !== requestVersion) return;
+      const response = await fetchAdminPendingListings({ nextUrl, signal: controller.signal });
+      if (controller.signal.aborted || listingRequestVersion.current !== requestVersion) return;
       setPendingListings(response.results);
       setListingNext(response.next);
       setListingPrevious(response.previous);
-      setListingsError('');
     } catch (error) {
-      if (listingRequestVersion.current !== requestVersion) return;
-      setListingsError(error instanceof Error ? error.message : 'خطا در دریافت آگهی‌ها');
+      if (!controller.signal.aborted && listingRequestVersion.current === requestVersion) setListingsError(error instanceof Error ? error.message : 'خطا در دریافت آگهی‌ها');
     } finally {
-      if (listingRequestVersion.current === requestVersion) setListingsLoading(false);
+      if (!controller.signal.aborted && listingRequestVersion.current === requestVersion) setListingsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (!canManage) return;
-    const timer = window.setTimeout(() => void loadPendingRequests(), 0);
-    return () => window.clearTimeout(timer);
-  }, [canManage, loadPendingRequests]);
-
-  useEffect(() => {
-    if (!canManage) return;
-    const requestVersion = listingRequestVersion;
-    const timer = window.setTimeout(() => void loadPendingListings(listingCursorUrl), 0);
+    if (!canManage || activeTab !== 'role-requests') return;
+    const timer = window.setTimeout(() => void loadPendingRequests(roleCursor), 0);
     return () => {
       window.clearTimeout(timer);
-      requestVersion.current++;
+      roleController.current?.abort();
+      roleVersion.current++;
     };
-  }, [canManage, listingCursorUrl, loadPendingListings]);
+  }, [canManage, activeTab, roleCursor, loadPendingRequests]);
+
+  useEffect(() => {
+    if (!canManage || !['dashboard', 'listings'].includes(activeTab)) return;
+    const timer = window.setTimeout(() => void loadPendingListings(activeTab === 'dashboard' ? null : listingCursorUrl), 0);
+    return () => {
+      window.clearTimeout(timer);
+      listingController.current?.abort();
+      listingRequestVersion.current++;
+    };
+  }, [canManage, activeTab, listingCursorUrl, loadPendingListings]);
 
   const handleListingApprove = async (
     id: number,
@@ -213,7 +243,7 @@ export function AdminDashboardPage() {
       if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
         setListingCursorUrl(listingNext || listingPrevious);
       } else {
-        void loadPendingListings(listingCursorUrl);
+        void loadPendingListings(activeTabRef.current === 'dashboard' ? null : listingCursorUrl);
       }
       setListingsError('');
     } catch (error) {
@@ -224,48 +254,48 @@ export function AdminDashboardPage() {
   };
 
   const handleListingReject = async (id: number) => {
-    const reason = window.prompt('دلیل رد آگهی را وارد کنید:');
-    if (!reason) return;
+    const reason = rejectReason.trim();
+    if (listingActionId !== null) return;
+    if (reason.length < 5 || reason.length > 2000) {
+      setRejectError('دلیل رد باید بین ۵ تا ۲۰۰۰ نویسه باشد.');
+      return;
+    }
     setListingActionId(id);
     try {
       await rejectVehicleListing(id, reason);
+      setRejectId(null);
       setPendingListings((items) => items.filter((item) => item.id !== id));
       if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
         setListingCursorUrl(listingNext || listingPrevious);
       } else {
-        void loadPendingListings(listingCursorUrl);
+        void loadPendingListings(activeTabRef.current === 'dashboard' ? null : listingCursorUrl);
       }
       setListingsError('');
     } catch (error) {
-      setListingsError(error instanceof Error ? error.message : 'رد آگهی انجام نشد.');
+      setRejectError(error instanceof Error ? error.message : 'رد آگهی انجام نشد.');
     } finally {
       setListingActionId(null);
     }
   };
 
-  const handleApprove = useCallback(async (id: string) => {
-    setActionLoading(id);
-    try {
-      await reviewRoleChange(id, 'approve', 'تأیید شده توسط مدیر سیستم');
-      setRoleRequests((prev) => prev.filter((request) => request.id !== id));
-    } catch (error) {
-      setRoleRequestError(error instanceof Error ? error.message : 'خطا در تأیید درخواست');
-    } finally {
-      setActionLoading(null);
+  const submitRoleReview = async () => {
+    if (!roleReview || actionLoading || roleRequestsLoading) return;
+    const note = roleNote.trim();
+    if (roleReview.action === 'reject' && !note) {
+      setRoleReviewError('دلیل رد درخواست را وارد کنید.');
+      return;
     }
-  }, []);
-
-  const handleReject = useCallback(async (id: string) => {
-    setActionLoading(id);
+    setActionLoading(roleReview.request.id);
     try {
-      await reviewRoleChange(id, 'reject', 'رد شده توسط مدیر سیستم');
-      setRoleRequests((prev) => prev.filter((request) => request.id !== id));
+      await reviewRoleChange(roleReview.request.id, roleReview.action, note);
+      setRoleRequests((current) => current.filter((item) => item.id !== roleReview.request.id));
+      setRoleReview(null);
+      setRoleRequestError('');
+      await loadPendingRequests(roleCursor);
     } catch (error) {
-      setRoleRequestError(error instanceof Error ? error.message : 'خطا در رد درخواست');
-    } finally {
-      setActionLoading(null);
-    }
-  }, []);
+      setRoleReviewError(error instanceof Error ? error.message : 'ثبت نتیجه انجام نشد.');
+    } finally { setActionLoading(null); }
+  };
 
 
   const tabs = [
@@ -276,7 +306,7 @@ export function AdminDashboardPage() {
     { value: 'galleries', label: 'نمایشگاه‌ها', icon: Building2 },
     { value: 'services', label: 'خدمات', icon: ClipboardList },
     { value: 'role-requests', label: 'درخواست نقش', icon: UserCog },
-    { value: 'content', label: 'محتوا (به‌زودی)', icon: FileText },
+    { value: 'content', label: 'مدیریت محتوا', icon: FileText },
     { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
   ];
 
@@ -309,13 +339,13 @@ export function AdminDashboardPage() {
         </p>
 
         {/* Tabs */}
-        <Tabs defaultValue="dashboard">
+        <Tabs value={activeTab} onValueChange={changeTab}>
           <div className="w-full overflow-x-auto scrollbar-hide">
             <TabsList className="w-full md:w-auto flex">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
-                  <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5 whitespace-nowrap">
+                  <TabsTrigger key={tab.value} value={tab.value} aria-label={tab.label} className="gap-1.5 whitespace-nowrap">
                     <Icon className="size-4" />
                     <span className="hidden lg:inline">{tab.label}</span>
                   </TabsTrigger>
@@ -369,7 +399,7 @@ export function AdminDashboardPage() {
                               loading={listingActionId === v.id}
                               onApprove={handleListingApprove}
                             />
-                            <Button variant="ghost" size="icon" aria-label={`رد ${v.brand_name} ${v.model_name}`} className="size-7 text-danger" disabled={listingActionId !== null} onClick={() => void handleListingReject(v.id)}>
+                            <Button variant="ghost" size="icon" aria-label={`رد ${v.brand_name} ${v.model_name}`} className="size-7 text-danger" disabled={listingActionId !== null} onClick={() => openReject(v.id)}>
                               <XCircle className="size-4" />
                             </Button>
                           </div>
@@ -424,7 +454,7 @@ export function AdminDashboardPage() {
                           loading={listingActionId === v.id}
                           onApprove={handleListingApprove}
                         />
-                        <Button size="sm" variant="outline" className="gap-1 text-danger border-danger/30 hover:bg-danger/10" disabled={listingActionId !== null} onClick={() => void handleListingReject(v.id)}>
+                        <Button size="sm" variant="outline" className="gap-1 text-danger border-danger/30 hover:bg-danger/10" disabled={listingActionId !== null} onClick={() => openReject(v.id)}>
                           <XCircle className="size-3.5" />
                           رد
                         </Button>
@@ -444,6 +474,39 @@ export function AdminDashboardPage() {
             </Card>
           </TabsContent>
 
+          <Dialog open={rejectId !== null} onOpenChange={(open) => { if (!open && listingActionId === null) setRejectId(null); }}>
+            <DialogContent dir="rtl">
+              <DialogHeader>
+                <DialogTitle>رد آگهی شماره {rejectId === null ? '' : toPersianNumber(rejectId)}</DialogTitle>
+                <DialogDescription>دلیل رد در پنل صاحب آگهی نمایش داده می‌شود تا بتواند آن را اصلاح کند.</DialogDescription>
+              </DialogHeader>
+              <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (rejectId !== null) void handleListingReject(rejectId); }}>
+                <label htmlFor="listing-rejection-reason" className="text-sm font-medium">دلیل رد آگهی</label>
+                <Textarea id="listing-rejection-reason" value={rejectReason} onChange={(event) => setRejectReason(event.target.value)} minLength={5} maxLength={2000} required disabled={listingActionId !== null} rows={4} />
+                {rejectError && <p role="alert" className="text-sm text-red-700">{rejectError}</p>}
+                <div className="flex gap-2">
+                  <Button type="submit" disabled={listingActionId !== null}> {listingActionId !== null ? 'در حال ثبت...' : 'ثبت دلیل و رد آگهی'}</Button>
+                  <Button type="button" variant="outline" disabled={listingActionId !== null} onClick={() => setRejectId(null)}>انصراف</Button>
+                </div>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={roleReview !== null} onOpenChange={(open) => { if (!open && !actionLoading) setRoleReview(null); }}>
+            <DialogContent dir="rtl" className="max-h-[85dvh] overflow-y-auto">
+              <DialogHeader><DialogTitle>{roleReview?.action === 'approve' ? 'تأیید تغییر نقش' : 'رد تغییر نقش'}</DialogTitle><DialogDescription>نتیجه و توضیح شما در سوابق درخواست کاربر نمایش داده می‌شود.</DialogDescription></DialogHeader>
+              {roleReview && <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void submitRoleReview(); }}>
+                <p>{roleReview.request.userName} · <span dir="ltr">{roleReview.request.userPhone}</span></p>
+                <p>از {roleLabels[roleReview.request.fromRole]} به {roleLabels[roleReview.request.toRole]}</p>
+                <p className="whitespace-pre-wrap break-words text-sm">دلیل درخواست: {roleReview.request.reason}</p>
+                <label htmlFor="role-review-note">{roleReview.action === 'reject' ? 'دلیل رد (الزامی)' : 'توضیح مدیر (اختیاری)'}</label>
+                <Textarea id="role-review-note" required={roleReview.action === 'reject'} maxLength={2000} value={roleNote} onChange={(event) => setRoleNote(event.target.value)} disabled={actionLoading !== null} />
+                {roleReviewError && <p role="alert" className="text-sm text-red-700">{roleReviewError}</p>}
+                <div className="flex gap-2"><Button type="submit" disabled={actionLoading !== null}>{actionLoading ? 'در حال ثبت...' : 'ثبت تصمیم'}</Button><Button type="button" variant="outline" disabled={actionLoading !== null} onClick={() => setRoleReview(null)}>انصراف</Button></div>
+              </form>}
+            </DialogContent>
+          </Dialog>
+
           {/* Role Change Requests Tab */}
           <TabsContent value="role-requests" className="mt-6">
             <Card>
@@ -453,14 +516,14 @@ export function AdminDashboardPage() {
                   درخواست‌های تغییر نقش
                 </CardTitle>
                 <Badge variant="outline" className="bg-amber-100 text-amber-700 border-amber-200">
-                  {toPersianNumber(roleRequests.length)} درخواست بارگیری‌شده
+                  {toPersianNumber(roleRequests.length)} درخواست در صفحه جاری
                 </Badge>
               </CardHeader>
               <CardContent className="p-0">
                 {roleRequestError && (
                   <div role="alert" className="m-4 flex items-center justify-between gap-3 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
                     <span>{roleRequestError}</span>
-                    {roleRequests.length === 0 && <Button size="sm" variant="outline" onClick={() => void loadPendingRequests()}>تلاش دوباره</Button>}
+                    <Button size="sm" variant="outline" disabled={roleRequestsLoading} onClick={() => void loadPendingRequests(roleCursor)}>تلاش دوباره</Button>
                   </div>
                 )}
                 {roleRequestsLoading && <div role="status" className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />در حال دریافت درخواست‌ها...</div>}
@@ -506,8 +569,8 @@ export function AdminDashboardPage() {
                             <Button
                               size="sm"
                               className="gap-1 bg-success hover:bg-success/90 text-white"
-                              onClick={() => handleApprove(req.id)}
-                              disabled={actionLoading !== null || roleMoreLoading}
+                              onClick={() => openRoleReview(req.id, 'approve')}
+                              disabled={actionLoading !== null || roleRequestsLoading}
                             >
                               {actionLoading === req.id ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle className="size-3.5" />}
                               تایید
@@ -516,8 +579,8 @@ export function AdminDashboardPage() {
                               size="sm"
                               variant="outline"
                               className="gap-1 text-danger border-danger/30 hover:bg-danger/10"
-                              onClick={() => handleReject(req.id)}
-                              disabled={actionLoading !== null || roleMoreLoading}
+                              onClick={() => openRoleReview(req.id, 'reject')}
+                              disabled={actionLoading !== null || roleRequestsLoading}
                             >
                               {actionLoading === req.id ? <Loader2 className="size-3.5 animate-spin" /> : <XCircle className="size-3.5" />}
                               رد
@@ -529,7 +592,7 @@ export function AdminDashboardPage() {
                     </div>
                   ))
                 )}
-                {roleNext && !roleRequestsLoading && <div className="border-t p-4 text-center"><Button variant="outline" disabled={roleMoreLoading} onClick={() => void loadMoreRoleRequests()}>{roleMoreLoading ? <Loader2 className="size-4 animate-spin" /> : 'نمایش درخواست‌های بعدی'}</Button></div>}
+                <nav aria-label="صفحه‌بندی درخواست‌های نقش" className="flex flex-wrap justify-center gap-3 border-t p-4"><Button variant="outline" disabled={!rolePrevious || roleRequestsLoading || actionLoading !== null} onClick={() => changeRolePage(rolePrevious)}>قبلی</Button><Button variant="outline" disabled={!roleNext || roleRequestsLoading || actionLoading !== null} onClick={() => changeRolePage(roleNext)}>بعدی</Button></nav>
               </CardContent>
             </Card>
           </TabsContent>
@@ -547,7 +610,7 @@ export function AdminDashboardPage() {
           </TabsContent>
 
           <TabsContent value="content" className="mt-6">
-            <ComingSoonNotice title="مدیریت محتوا" detail="ایجاد و انتشار مقاله، ویدیو، پرسش‌های متداول و بنر هنوز به API متصل نشده است." />
+            <ContentManagementPanel />
           </TabsContent>
 
           {/* Admin Settings Tab */}
@@ -561,7 +624,7 @@ export function AdminDashboardPage() {
                 <CardTitle className="text-lg">تنظیمات سیستم</CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-sm text-muted-foreground">تنظیمات سامانه هنوز به API متصل نشده است؛ برای جلوگیری از ذخیره‌سازی ظاهری، ویرایش در این بخش غیرفعال است.</p>
+                <SystemSettingsPanel />
               </CardContent>
             </Card>
           </TabsContent>

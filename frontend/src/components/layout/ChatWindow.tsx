@@ -116,7 +116,7 @@ export function ChatWindow() {
 
   return (
     <div className="fixed bottom-4 right-4 z-[70] sm:bottom-6 sm:right-6" dir="rtl">
-      <section
+      {open && <section
         aria-label="پشتیبانی آنلاین هوش مصنوعی"
         aria-hidden={!open}
         className={cn(
@@ -276,7 +276,7 @@ export function ChatWindow() {
             </button>
           </div>
         </form>
-      </section>
+      </section>}
 
       <Button
         type="button"

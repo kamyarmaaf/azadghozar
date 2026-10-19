@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useCallback, useRef } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import { toJalaali, toGregorian, jalaaliMonthLength } from 'jalaali-js';
 import {
   CalendarDays, Clock, MapPin, User, CheckCircle2,
@@ -14,6 +14,7 @@ import {
   DialogContent,
 } from '@/components/ui/dialog';
 import { createListingVisitRequest, fetchVisitAvailability } from '@/lib/visit-request-api';
+import { tehranClock, visitSlotISO } from '@/lib/visit-scheduling';
 import { useAuth } from '@/stores/auth';
 
 const persianWeekDays = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
@@ -45,18 +46,25 @@ interface VisitRequestSectionProps {
   city: string;
 }
 
-export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sellerName, city }: VisitRequestSectionProps) {
+export function VisitRequestSection(props: VisitRequestSectionProps) {
+  const userId = useAuth((state) => state.currentUser?.id);
+  return <VisitRequestForm key={String(props.listingId) + ':' + String(userId)} {...props} />;
+}
+
+function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, city }: VisitRequestSectionProps) {
   const currentUser = useAuth((state) => state.currentUser);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [currentJMonth, setCurrentJMonth] = useState(() => {
     const now = new Date();
-    const { jm } = toJalaali(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const clock = tehranClock(now);
+    const { jm } = toJalaali(clock.gy, clock.gm, clock.gd);
     return jm;
   });
   const [currentJYear, setCurrentJYear] = useState(() => {
     const now = new Date();
-    const { jy } = toJalaali(now.getFullYear(), now.getMonth() + 1, now.getDate());
+    const clock = tehranClock(now);
+    const { jy } = toJalaali(clock.gy, clock.gm, clock.gd);
     return jy;
   });
   const [name, setName] = useState(() => currentUser?.name || `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim());
@@ -68,13 +76,19 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
   const [trackingCode, setTrackingCode] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
-  const [currentHour] = useState(() => new Date().getHours());
+  const [now, setNow] = useState(() => new Date());
+  const [availabilityError, setAvailabilityError] = useState('');
+  const submitLock = useRef(false);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const currentHour = tehranClock(now).hour;
   const availabilityRequest = useRef(0);
 
   const today = useMemo(() => {
-    const now = new Date();
-    return { gy: now.getFullYear(), gm: now.getMonth() + 1, gd: now.getDate() };
-  }, []);
+    return tehranClock(now);
+  }, [now]);
 
   const todayJ = useMemo(() => {
     return toJalaali(today.gy, today.gm, today.gd);
@@ -174,7 +188,7 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
   const canGoPrev = currentJYear > todayJ.jy || (currentJYear === todayJ.jy && currentJMonth > todayJ.jm);
 
   const handleDateSelect = async (dateKey: string, isDisabled: boolean) => {
-    if (isDisabled) return;
+    if (isDisabled || submitLock.current) return;
     const requestNumber = availabilityRequest.current + 1;
     availabilityRequest.current = requestNumber;
     setSelectedDate(dateKey);
@@ -183,6 +197,7 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
     const [jy, jm, jd] = dateKey.split('/').map(Number);
     const { gy, gm, gd } = toGregorian(jy, jm, jd);
     const gregorianDate = `${gy}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}`;
+    setAvailabilityError('');
     setAvailabilityLoading(true);
     try {
       const result = await fetchVisitAvailability(listingId, gregorianDate);
@@ -190,14 +205,15 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
       setUnavailableHours(result.unavailable_hours);
     } catch {
       if (availabilityRequest.current !== requestNumber) return;
-      setUnavailableHours([]);
+      setAvailabilityError('دریافت ساعت‌های آزاد انجام نشد. دوباره تلاش کنید.');
     } finally {
       if (availabilityRequest.current === requestNumber) setAvailabilityLoading(false);
     }
   };
 
   const handleSubmit = async () => {
-    if (!selectedDate || !selectedTime || !name.trim() || !phone.trim()) return;
+    if (!selectedDate || !selectedTime || !name.trim() || !phone.trim() || submitLock.current || availabilityLoading || availabilityError) return;
+    submitLock.current = true;
     setIsSubmitting(true);
     setSubmitError('');
     try {
@@ -205,12 +221,12 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
       const { gy, gm, gd } = toGregorian(jy, jm, jd);
       const slot = timeSlots.find((item) => item.id === selectedTime);
       if (!slot) return;
-      const scheduledFor = new Date(gy, gm - 1, gd, slot.hour, 0, 0, 0);
+      const scheduledFor = visitSlotISO(gy, gm, gd, slot.hour);
       const result = await createListingVisitRequest({
         listingId,
         contactName: name.trim(),
         contactPhone: phone,
-        scheduledFor: scheduledFor.toISOString(),
+        scheduledFor,
         note: note.trim(),
       });
       setTrackingCode(result.id);
@@ -218,12 +234,15 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'ثبت درخواست بازدید انجام نشد.');
     } finally {
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleReset = () => {
     setShowSuccess(false);
+    setAvailabilityError('');
+    setAvailabilityLoading(false);
     availabilityRequest.current += 1;
     setSelectedDate(null);
     setSelectedTime(null);
@@ -367,7 +386,7 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
                     return (
                     <button
                       key={slot.id}
-                      disabled={availabilityLoading || isUnavailable}
+                      disabled={isSubmitting || availabilityLoading || Boolean(availabilityError) || isUnavailable}
                       onClick={() => setSelectedTime(slot.id)}
                       className={`p-2.5 rounded-xl text-xs font-medium border transition-all duration-200
                         ${selectedTime === slot.id
@@ -429,12 +448,13 @@ export function VisitRequestSection({ listingId, vehicleBrand, vehicleModel, sel
                 </div>
               </div>
 
+              {availabilityError && <div role="alert" className="space-y-2 text-xs text-red-700"><p>{availabilityError}</p><Button type="button" size="sm" variant="outline" onClick={() => { if (selectedDate) void handleDateSelect(selectedDate, false); }}>دریافت دوباره ساعت‌ها</Button></div>}
               {submitError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-6 text-red-700">{submitError}</p>}
 
               <Button
                 className="w-full gap-2"
                 size="lg"
-                disabled={!selectedDate || !selectedTime || !name.trim() || !phone.trim() || isSubmitting}
+                disabled={!selectedDate || !selectedTime || !name.trim() || !phone.trim() || isSubmitting || availabilityLoading || Boolean(availabilityError)}
                 onClick={handleSubmit}
               >
                 {isSubmitting ? (

@@ -14,6 +14,7 @@ from apps.accounts.views import (
     PasswordResetRequestView,
     ReferralClaimView,
     ReferralStatsView,
+    ReferralPointsView,
     ReferralVerifyView,
     RoleChangeApproveView,
     RoleChangePendingView,
@@ -93,6 +94,7 @@ urlpatterns = [
         ReferralVerifyView.as_view(),
         name="referral-verify",
     ),
+    path("referrals/points/", ReferralPointsView.as_view(), name="referral-points"),
     path(
         "referrals/stats/",
         ReferralStatsView.as_view(),

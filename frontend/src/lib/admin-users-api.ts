@@ -19,6 +19,66 @@ export interface AdminUsersPage {
   results: AdminUser[];
 }
 
+export interface AdminUserBusiness {
+  id: number;
+  kind: 'gallery' | 'agency';
+  kind_label: string;
+  name: string;
+  phone: string;
+  province: string;
+  city: string;
+  address: string;
+  description: string;
+  established_year: number | null;
+  working_hours: string;
+  website: string;
+  verification_status: string;
+  verification_status_label: string;
+  national_id: string;
+  postal_code: string;
+  license_number: string;
+  license_issuer: string;
+  license_expires_at: string | null;
+  company_registration_number: string;
+  economic_code: string;
+  authorized_representative_name: string;
+  import_license_number: string;
+  import_license_issuer: string;
+  import_license_expires_at: string | null;
+  business_card_number: string;
+  represented_brands: string[];
+}
+
+export interface AdminUserDetail extends AdminUser {
+  username: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  last_login: string | null;
+  province: string;
+  city: string;
+  address: string;
+  preferred_contact_method: string;
+  preferred_contact_method_label: string;
+  profile_completed_at: string | null;
+  terms_accepted_at: string | null;
+  business_name: string;
+  business_phone: string;
+  business_description: string;
+  business_profile: AdminUserBusiness | null;
+}
+
+export async function fetchAdminUserDetail(
+  id: number,
+  signal?: AbortSignal,
+): Promise<AdminUserDetail> {
+  return apiRequest<AdminUserDetail>(`/auth/admin/users/${id}/`, {
+    authenticated: true,
+    cache: 'no-store',
+    signal,
+  });
+}
+
 export async function fetchAdminUsers(input: {
   role?: UserRole;
   active?: boolean;

@@ -2,6 +2,7 @@ from django.urls import path
 
 from apps.businesses.views import (
     AdminBusinessListView,
+    AdminBusinessDetailView,
     AdminBusinessReviewView,
     AdminSubscriptionListView,
     AdminSubscriptionReviewView,
@@ -34,6 +35,7 @@ urlpatterns = [
         BusinessSubscriptionListCreateView.as_view(),
         name="business-subscriptions",
     ),
+    path("admin/profiles/<int:pk>/", AdminBusinessDetailView.as_view(), name="admin-business-detail"),
     path("admin/profiles/", AdminBusinessListView.as_view(), name="admin-business-list"),
     path(
         "admin/profiles/<int:pk>/review/",

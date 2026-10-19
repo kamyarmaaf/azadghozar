@@ -36,30 +36,50 @@ function errorMessage(error: unknown): string {
     : 'دریافت علاقه‌مندی‌ها انجام نشد.';
 }
 
+let sessionVersion = 0;
+let mutationVersion = 0;
+
 export const useFavorites = create<FavoritesState>((set, get) => ({
   ...initialState,
 
   loadFavorites: async (force = false) => {
     if (get().isLoading || (get().hasLoaded && !force)) return;
+    if (get().mutatingIds.length) return;
+    const session = sessionVersion;
+    const revision = mutationVersion;
     set({ isLoading: true, error: '' });
     try {
-      const response = await fetchListingFavorites();
-      const listings = response.results.map((favorite) => favorite.listing);
+      let page = 1;
+      const byId = new Map<number, VehicleListing>();
+      while (session === sessionVersion) {
+        const response = await fetchListingFavorites(page++);
+        for (const favorite of response.results) byId.set(favorite.listing.id, favorite.listing);
+        if (!response.next) break;
+      }
+      if (session !== sessionVersion || revision !== mutationVersion) return;
+      const listings = [...byId.values()];
       set({
         listings,
         favoriteIds: listings.map((listing) => listing.id),
         hasLoaded: true,
       });
     } catch (error) {
-      set({ error: errorMessage(error), hasLoaded: true });
+      if (session !== sessionVersion) return;
+      set({ error: errorMessage(error), hasLoaded: false });
       throw error;
     } finally {
-      set({ isLoading: false });
+      if (session === sessionVersion) {
+        set({ isLoading: false });
+        if (revision !== mutationVersion) void get().loadFavorites(true).catch(() => undefined);
+      }
     }
   },
 
   toggleFavorite: async (listing) => {
     const isFavorite = get().favoriteIds.includes(listing.id);
+    if (get().mutatingIds.includes(listing.id)) return isFavorite;
+    const session = sessionVersion;
+    mutationVersion++;
     set((state) => ({
       mutatingIds: [...new Set([...state.mutatingIds, listing.id])],
       error: '',
@@ -67,6 +87,7 @@ export const useFavorites = create<FavoritesState>((set, get) => ({
     try {
       if (isFavorite) {
         await removeListingFavorite(listing.id);
+        if (session !== sessionVersion) return false;
         set((state) => ({
           listings: state.listings.filter((item) => item.id !== listing.id),
           favoriteIds: state.favoriteIds.filter((id) => id !== listing.id),
@@ -75,6 +96,7 @@ export const useFavorites = create<FavoritesState>((set, get) => ({
       }
 
       const favorite = await addListingFavorite(listing.id);
+      if (session !== sessionVersion) return false;
       set((state) => ({
         listings: [
           favorite.listing,
@@ -87,36 +109,43 @@ export const useFavorites = create<FavoritesState>((set, get) => ({
       }));
       return true;
     } catch (error) {
+      if (session !== sessionVersion) return false;
       set({ error: errorMessage(error) });
       throw error;
     } finally {
-      set((state) => ({
-        mutatingIds: state.mutatingIds.filter((id) => id !== listing.id),
-      }));
+      if (session === sessionVersion) {
+        set((state) => ({ mutatingIds: state.mutatingIds.filter((id) => id !== listing.id) }));
+        if (!get().hasLoaded) void get().loadFavorites(true).catch(() => undefined);
+      }
     }
   },
 
   removeFavorite: async (listingId) => {
     if (get().mutatingIds.includes(listingId)) return;
+    const session = sessionVersion;
+    mutationVersion++;
     set((state) => ({
       mutatingIds: [...state.mutatingIds, listingId],
       error: '',
     }));
     try {
       await removeListingFavorite(listingId);
+      if (session !== sessionVersion) return;
       set((state) => ({
         listings: state.listings.filter((item) => item.id !== listingId),
         favoriteIds: state.favoriteIds.filter((id) => id !== listingId),
       }));
     } catch (error) {
+      if (session !== sessionVersion) return;
       set({ error: errorMessage(error) });
       throw error;
     } finally {
-      set((state) => ({
-        mutatingIds: state.mutatingIds.filter((id) => id !== listingId),
-      }));
+      if (session === sessionVersion) {
+        set((state) => ({ mutatingIds: state.mutatingIds.filter((id) => id !== listingId) }));
+        if (!get().hasLoaded) void get().loadFavorites(true).catch(() => undefined);
+      }
     }
   },
 
-  reset: () => set(initialState),
+  reset: () => { sessionVersion++; mutationVersion++; set(initialState); },
 }));

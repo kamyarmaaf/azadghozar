@@ -543,3 +543,63 @@ def test_rejecting_business_requires_a_reason(api_client, staff_user) -> None:
     assert "note" in response.data
     business.refresh_from_db()
     assert business.verification_status == BusinessProfile.VerificationStatus.PENDING
+
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", ["gallery", "agency"])
+def test_admin_detail_review_notification_and_public_visibility(api_client, staff_user, kind):
+    from apps.operations.models import Notification
+
+    owner, business = create_business(
+        phone="+989120001111", name="Review target", kind=kind,
+        verification_status=BusinessProfile.VerificationStatus.PENDING,
+    )
+    detail = reverse("businesses:admin-business-detail", args=[business.pk])
+    review = reverse("businesses:admin-business-review", args=[business.pk])
+    public = reverse("businesses:business-detail", args=[business.slug])
+    assert api_client.get(detail).status_code == 401
+    assert api_client.get(public).status_code == 404
+    api_client.force_authenticate(owner)
+    assert api_client.get(detail).status_code == 403
+    assert api_client.post(review, {"action": "verify"}, format="json").status_code == 403
+    api_client.force_authenticate(staff_user)
+    response = api_client.get(detail)
+    assert response.status_code == 200
+    assert response.data["id"] == business.pk
+    for field in ("license_number", "license_issuer", "national_id", "postal_code",
+                  "import_license_number", "company_registration_number", "represented_brands"):
+        assert response.data[field] == getattr(business, field)
+    assert api_client.patch(detail, {"name": "Changed"}, format="json").status_code == 405
+    assert api_client.post(review, {"action": "verify"}, format="json").status_code == 200
+    assert Notification.objects.filter(user=owner).count() == 1
+    assert api_client.post(review, {"action": "verify"}, format="json").status_code == 400
+    assert Notification.objects.filter(user=owner).count() == 1
+    business.refresh_from_db()
+    assert business.reviewed_by == staff_user
+    api_client.force_authenticate(user=None)
+    assert api_client.get(public).status_code == 200
+    api_client.force_authenticate(staff_user)
+    note = "Correct the submitted documents"
+    assert api_client.post(review, {"action": "suspend", "note": note}, format="json").status_code == 200
+    assert Notification.objects.filter(user=owner).count() == 2
+    api_client.force_authenticate(owner)
+    profile = api_client.get(reverse("businesses:my-business"))
+    assert profile.data["verification_note"] == note
+    assert profile.data["verification_status"] == "suspended"
+    api_client.force_authenticate(user=None)
+    assert api_client.get(public).status_code == 404
+    assert business.pk not in [row["id"] for row in api_client.get(reverse("businesses:business-list")).data["results"]]
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_disabled_business_member_cannot_read_private_profile(api_client):
+    _, business = create_business(phone="+989120001112", name="Private")
+    employee = User.objects.create_user(username="disabled-member")
+    BusinessMembership.objects.create(
+        business=business, user=employee, status=BusinessMembership.Status.DISABLED,
+        can_manage_listings=True, can_manage_members=True,
+    )
+    api_client.force_authenticate(employee)
+    for route in ("my-business", "business-dashboard", "my-business-listings", "business-members"):
+        assert api_client.get(reverse(f"businesses:{route}")).status_code == 403

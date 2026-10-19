@@ -34,7 +34,6 @@ test('account selection and signup form expose both business registration choice
     join(root, 'src/components/pages/RegisterPage.tsx'),
     'utf8',
   );
-  const navigation = readFileSync(join(root, 'src/stores/navigation.ts'), 'utf8');
 
   assert.match(accountTypePage, /id: 'gallery'/);
   assert.match(accountTypePage, /id: 'agency'/);
@@ -45,8 +44,6 @@ test('account selection and signup form expose both business registration choice
   assert.match(registerPage, /شماره مجوز/);
   assert.match(registerPage, /شناسه ملی/);
   assert.match(registerPage, /ثبت نمایشگاه و ارسال درخواست نمایندگی/);
-  assert.match(navigation, /register\?type=/);
-  assert.match(navigation, /isRegistrationAccountType\(registrationType\)/);
 });
 
 test('business registration payload and correction form include review documents', () => {
@@ -70,5 +67,6 @@ test('business registration payload and correction form include review documents
   assert.match(correctionForm, /ذخیره و ارسال برای بررسی/);
   assert.match(adminPanel, /business_verification_status === 'verified'/);
   assert.match(adminPanel, /reviewSubscription\(id, action, note\)/);
-  assert.match(adminPanel, /شماره مجوز/);
+  assert.match(adminPanel, /پروانه کسب/);
+  assert.match(adminPanel, /مجوز واردات/);
 });

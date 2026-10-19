@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useAuth } from '@/stores/auth';
+import { dashboardAccess, isDashboard } from '@/lib/dashboard-access';
+import { Button } from '@/components/ui/button';
 import dynamic from 'next/dynamic';
 import { Loader2 } from 'lucide-react';
-import { useNavigation, initHashRouter, type PageId } from '@/stores/navigation';
+import { useNavigation, initRouter, type PageId } from '@/stores/navigation';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { FloatingButtons } from '@/components/layout/FloatingButtons';
@@ -34,8 +37,6 @@ const GalleryDashboardPage = dynamic(() => import('@/components/pages/GalleryDas
 const AgencyDashboardPage = dynamic(() => import('@/components/pages/AgencyDashboardPage').then((module) => module.AgencyDashboardPage), { loading: PageLoading });
 const ExpertDashboardPage = dynamic(() => import('@/components/pages/ExpertDashboardPage').then((module) => module.ExpertDashboardPage), { loading: PageLoading });
 const AdminDashboardPage = dynamic(() => import('@/components/pages/AdminDashboardPage').then((module) => module.AdminDashboardPage), { loading: PageLoading });
-const OrgPanelPage = dynamic(() => import('@/components/pages/OrgPanelPage').then((module) => module.OrgPanelPage), { loading: PageLoading });
-const SmartIdDashboardPage = dynamic(() => import('@/components/pages/SmartIdDashboardPage').then((module) => module.SmartIdDashboardPage), { loading: PageLoading });
 const FavoritesPage = dynamic(() => import('@/components/pages/FavoritesPage').then((module) => module.FavoritesPage), { loading: PageLoading });
 const BrandsPage = dynamic(() => import('@/components/pages/BrandsPage').then((module) => module.BrandsPage), { loading: PageLoading });
 const BrandDetailPage = dynamic(() => import('@/components/pages/BrandDetailPage').then((module) => module.BrandDetailPage), { loading: PageLoading });
@@ -46,6 +47,7 @@ const BlogPage = dynamic(() => import('@/components/pages/BlogPage').then((modul
 const ArticleDetailPage = dynamic(() => import('@/components/pages/ArticleDetailPage').then((module) => module.ArticleDetailPage), { loading: PageLoading });
 const AboutPage = dynamic(() => import('@/components/pages/AboutPage').then((module) => module.AboutPage), { loading: PageLoading });
 const ContactPage = dynamic(() => import('@/components/pages/ContactPage').then((module) => module.ContactPage), { loading: PageLoading });
+const OrganizationPanel = dynamic(() => import('@/components/dashboard/OrganizationPanel').then(m => m.OrganizationPanel), { loading: PageLoading });
 const ComingSoonPage = dynamic(() => import('@/components/ui/coming-soon').then((module) => module.ComingSoonPage), { loading: PageLoading });
 const TermsPage = dynamic(() => import('@/components/pages/TermsPage').then((module) => module.TermsPage), { loading: PageLoading });
 const PrivacyPage = dynamic(() => import('@/components/pages/PrivacyPage').then((module) => module.PrivacyPage), { loading: PageLoading });
@@ -89,23 +91,37 @@ const pageComponents: Record<PageId, React.ComponentType> = {
   'expert-dashboard': ExpertDashboardPage,
   'admin-dashboard': AdminDashboardPage,
   tariffs: ComingSoonPage,
-  'org-panel': OrgPanelPage,
-  'smart-id': SmartIdDashboardPage,
+  'org-panel': OrganizationPanel,
+  'smart-id': ComingSoonPage,
   terms: TermsPage,
   privacy: PrivacyPage,
 };
 
 export function AppShell() {
-  const { currentPage } = useNavigation();
+  const { currentPage, pageData, isReady, locationVersion } = useNavigation();
 
-  useEffect(() => initHashRouter(), []);
+  useEffect(() => initRouter(), []);
 
+  const user = useAuth((state) => state.currentUser);
+  const hydrated = useAuth((state) => state._hasHydrated);
+  const navigateTo = useNavigation((state) => state.navigateTo);
+  const protectedPage = isDashboard(currentPage);
+  const allowed = dashboardAccess(currentPage, user);
   const PageComponent = pageComponents[currentPage] || HomePage;
+
+  const content = !isReady || (protectedPage && !hydrated) ? <PageLoading /> : !allowed ? (
+    <div className="container mx-auto px-4 py-16 text-center">
+      <p className="mb-4">{user ? 'این پنل برای نقش حساب شما در دسترس نیست.' : 'برای مشاهده پنل وارد حساب کاربری شوید.'}</p>
+      <Button onClick={() => navigateTo(user?.dashboardPage || 'login')}>
+        {user ? 'رفتن به پنل من' : 'ورود به حساب'}
+      </Button>
+    </div>
+  ) : <PageComponent key={`${currentPage}:${locationVersion}:${user?.id ?? 'guest'}:${JSON.stringify(pageData)}`} />;
 
   return (
     <div className="flex min-h-screen flex-col bg-background" dir="rtl">
       <Header />
-      <main className="flex-1"><PageComponent key={currentPage} /></main>
+      <main className="flex-1">{content}</main>
       <Footer />
       <FloatingButtons />
     </div>

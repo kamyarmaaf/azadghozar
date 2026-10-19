@@ -9,7 +9,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 test('admin moderation queue fetches bounded pages and exposes navigation', () => {
   const page = readFileSync(join(root, 'src/components/pages/AdminDashboardPage.tsx'), 'utf8');
   const api = readFileSync(join(root, 'src/lib/listing-api.ts'), 'utf8');
-  assert.match(page, /fetchAdminPendingListings\(\{ nextUrl \}\)/);
+  assert.match(page, /fetchAdminPendingListings\(\{ nextUrl, signal: controller\.signal \}\)/);
   assert.match(page, /setListingNext\(response\.next\)/);
   assert.match(page, /setListingPrevious\(response\.previous\)/);
   assert.match(api, /cursor\.origin !== base\.origin/);
@@ -33,15 +33,19 @@ test('admin can classify an approved listing as regular, instant, or special', (
 test('role queue requests the next page through a validated URL', () => {
   const page = readFileSync(join(root, 'src/components/pages/AdminDashboardPage.tsx'), 'utf8');
   const api = readFileSync(join(root, 'src/lib/account-api.ts'), 'utf8');
-  assert.match(page, /fetchPendingRoleChanges\(\{ nextUrl: roleNext \}\)/);
+  assert.match(page, /fetchPendingRoleChanges\(\{ nextUrl: url \|\| undefined, signal: controller\.signal \}\)/);
   assert.match(api, /nextUrl\.origin !== apiUrl\.origin/);
   assert.match(api, /next: response\.next/);
+  assert.match(api, /previous: response\.previous/);
+  assert.match(page, /صفحه‌بندی درخواست‌های نقش/);
 });
 
 test('business and upgrade queues can load beyond their first cursor page', () => {
   const page = readFileSync(join(root, 'src/components/business/AdminBusinessPanel.tsx'), 'utf8');
   const api = readFileSync(join(root, 'src/lib/business-api.ts'), 'utf8');
-  assert.match(page, /fetchAdminBusinesses\(\{ kind, nextUrl: businessNext \}\)/);
-  assert.match(page, /fetchAdminSubscriptions\('pending', subscriptionNext\)/);
+  assert.match(page, /fetchAdminBusinesses\(\{ kind, nextUrl: url \|\| undefined, signal \}\)/);
+  assert.match(page, /fetchAdminSubscriptions\('pending', url \|\| undefined, signal\)/);
   assert.match(api, /cursor\.origin !== base\.origin/);
+  assert.match(page, /businessPage\.previous/);
+  assert.match(page, /subscriptionPage\.previous/);
 });

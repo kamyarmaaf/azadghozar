@@ -86,7 +86,7 @@ export function BusinessDirectoryPage({
   };
 
   return (
-    <main className="min-h-screen bg-background">
+    <section className="min-h-screen bg-background">
       <div className="mx-auto max-w-7xl px-4 py-8">
         <div className="mb-7 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
           <div>
@@ -188,6 +188,6 @@ export function BusinessDirectoryPage({
           </>
         )}
       </div>
-    </main>
+    </section>
   );
 }

@@ -8,9 +8,9 @@ import {
   contentDate,
   contentImageUrl,
   fetchContentCategories,
-  type Article,
+  type ArticleSummary,
   type ContentCategory,
-  type EducationalVideo,
+  type EducationalVideoSummary,
 } from '@/lib/content-api';
 import { toPersianNumber } from '@/lib/utils';
 import { OptimizedImage } from '@/components/ui/optimized-image';
@@ -24,7 +24,7 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = kind === 'videos' ? 8 : 9;
-  const { data, loading, error, reload } = useContentPage<EducationalVideo | Article>(kind, {
+  const { data, loading, error, reload } = useContentPage<EducationalVideoSummary | ArticleSummary>(kind, {
     page, pageSize, category, q: search,
   });
   const title = kind === 'videos' ? 'ویدیوهای آموزشی' : 'مجله خودرو آزادگذر';
@@ -39,7 +39,7 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
   }, [kind]);
 
   return (
-    <main className="min-h-screen bg-background py-8" dir="rtl">
+    <section className="min-h-screen bg-background py-8" dir="rtl">
       <div className="container mx-auto max-w-7xl px-4">
         <button type="button" onClick={() => navigateTo('home')} className="mb-5 text-sm text-muted-foreground hover:text-foreground">خانه / {title}</button>
         <h1 className="mb-2 text-2xl font-bold">{title}</h1>
@@ -60,7 +60,7 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {data?.results.map((item) => {
             const isVideo = kind === 'videos';
-            const image = isVideo ? (item as EducationalVideo).thumbnail_url : (item as Article).cover_image_url;
+            const image = isVideo ? (item as EducationalVideoSummary).thumbnail_url : (item as ArticleSummary).cover_image_url;
             return (
               <button key={item.id} type="button" className="group overflow-hidden rounded-xl border bg-white text-right hover:shadow-lg" onClick={() => navigateTo(isVideo ? 'video-detail' : 'article-detail', isVideo ? { videoSlug: item.slug } : { articleSlug: item.slug })}>
                 <div className="relative h-44 bg-slate-100">
@@ -70,9 +70,9 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
                 <div className="space-y-2 p-4">
                   <span className="text-xs text-gold-dark">{item.category_label}</span>
                   <h2 className="line-clamp-2 text-base font-semibold leading-7">{item.title}</h2>
-                  {!isVideo && <p className="line-clamp-2 text-xs leading-6 text-muted-foreground">{(item as Article).summary}</p>}
+                  {!isVideo && <p className="line-clamp-2 text-xs leading-6 text-muted-foreground">{(item as ArticleSummary).summary}</p>}
                   <div className="flex items-center justify-between text-xs text-muted-foreground">
-                    <span>{isVideo ? (item as EducationalVideo).duration : (item as Article).read_time}</span>
+                    <span>{isVideo ? (item as EducationalVideoSummary).duration : (item as ArticleSummary).read_time}</span>
                     <span>{contentDate(item.published_at)}</span>
                     <ArrowLeft className="size-4" />
                   </div>
@@ -89,6 +89,6 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
           </div>
         )}
       </div>
-    </main>
+    </section>
   );
 }

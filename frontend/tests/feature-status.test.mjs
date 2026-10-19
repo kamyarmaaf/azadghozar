@@ -13,7 +13,7 @@ const rendered = ts.transpileModule(source, {
 const { upcomingPages, isUpcomingPage } = await import(`data:text/javascript,${encodeURIComponent(rendered)}`);
 
 test('unfinished routes are explicitly labelled and render the safe placeholder', () => {
-  const router = readFileSync(join(root, 'src/app/page.tsx'), 'utf8');
+  const router = readFileSync(join(root, 'src/components/AppShell.tsx'), 'utf8');
   for (const [page, feature] of Object.entries(upcomingPages)) {
     assert.equal(isUpcomingPage(page), true);
     assert.ok(feature.title && feature.detail);
@@ -28,7 +28,7 @@ test('unfinished routes are explicitly labelled and render the safe placeholder'
 test('campaign listings offer access past the first page without a 100-item request', () => {
   const page = readFileSync(join(root, 'src/components/vehicle/ListingCampaignPage.tsx'), 'utf8');
   const header = readFileSync(join(root, 'src/components/layout/Header.tsx'), 'utf8');
-  const router = readFileSync(join(root, 'src/app/page.tsx'), 'utf8');
+  const router = readFileSync(join(root, 'src/components/AppShell.tsx'), 'utf8');
   assert.match(page, /const CAMPAIGN_PAGE_SIZE = 24/);
   assert.match(page, /page: currentPage,/);
   assert.match(page, /setCurrentPage\(1\);/);

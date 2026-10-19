@@ -6,6 +6,7 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.permissions import IsAdminUser
 
 from apps.accounts.models import User
+from apps.businesses.models import BusinessProfile
 from apps.accounts.services.otp import normalize_phone_number
 
 ADMIN_USER_COLUMNS = (
@@ -49,6 +50,45 @@ class AdminUserSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+
+class AdminUserBusinessSerializer(serializers.ModelSerializer):
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    verification_status_label = serializers.CharField(
+        source="get_verification_status_display", read_only=True
+    )
+
+    class Meta:
+        model = BusinessProfile
+        fields = (
+            "id", "kind", "kind_label", "name", "phone", "province", "city",
+            "address", "description", "established_year", "working_hours",
+            "website", "verification_status", "verification_status_label",
+            "national_id", "postal_code", "license_number", "license_issuer",
+            "license_expires_at", "company_registration_number", "economic_code",
+            "authorized_representative_name", "import_license_number",
+            "import_license_issuer", "import_license_expires_at",
+            "business_card_number", "represented_brands",
+        )
+        read_only_fields = fields
+
+
+class AdminUserDetailSerializer(AdminUserSerializer):
+    preferred_contact_method_label = serializers.CharField(
+        source="get_preferred_contact_method_display", read_only=True
+    )
+    business_profile = AdminUserBusinessSerializer(read_only=True, allow_null=True)
+
+    class Meta(AdminUserSerializer.Meta):
+        fields = AdminUserSerializer.Meta.fields + (
+            "username", "first_name", "last_name", "email", "last_login",
+            "province", "city", "address", "preferred_contact_method",
+            "preferred_contact_method_label", "profile_completed_at",
+            "terms_accepted_at", "business_name", "business_phone",
+            "business_description", "business_profile",
+        )
+        read_only_fields = fields
+
+
 class AdminUserListView(generics.ListAPIView):
     permission_classes = (IsAdminUser,)
     serializer_class = AdminUserSerializer
@@ -82,5 +122,5 @@ class AdminUserListView(generics.ListAPIView):
 
 class AdminUserDetailView(generics.RetrieveAPIView):
     permission_classes = (IsAdminUser,)
-    serializer_class = AdminUserSerializer
-    queryset = User.objects.only(*ADMIN_USER_COLUMNS)
+    serializer_class = AdminUserDetailSerializer
+    queryset = User.objects.select_related("business_profile")

@@ -380,6 +380,7 @@ class VehicleListingSummarySerializer(
             "mileage",
             "price_type",
             "price",
+            "original_price",
             "is_instant_sale",
             "is_special_sale",
             "is_inspected",
@@ -506,6 +507,7 @@ class VehicleListingSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False,
     )
+    clear_existing_images = serializers.BooleanField(write_only=True, required=False)
     remove_video = serializers.BooleanField(write_only=True, required=False)
     image_files = VehicleListingImageSerializer(
         source="images",
@@ -614,6 +616,7 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "price_type",
             "price_type_label",
             "price",
+            "original_price",
             "trade_possible",
             "is_instant_sale",
             "is_special_sale",
@@ -625,6 +628,7 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "video",
             "images",
             "retained_image_ids",
+            "clear_existing_images",
             "remove_video",
             "image_files",
             "rejection_reason",
@@ -708,6 +712,10 @@ class VehicleListingSerializer(serializers.ModelSerializer):
         attrs = super().validate(attrs)
         uploads = attrs.get("images", [])
         retained_image_ids = attrs.get("retained_image_ids")
+        if attrs.pop("clear_existing_images", False):
+            if retained_image_ids:
+                raise serializers.ValidationError({"retained_image_ids": "هم‌زمان نمی‌توان تصاویر را نگه داشت و همه را حذف کرد."})
+            retained_image_ids = []
         plate_type = attrs.get("plate_type")
         free_zone = str(attrs.get("free_zone", "")).strip()
         price_type = attrs.get("price_type")
@@ -731,6 +739,12 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             )
         if price_type == VehicleListing.PriceType.CONTACT:
             attrs["price"] = None
+
+        original = attrs.get("original_price", self.instance.original_price if self.instance else None)
+        if price_type == VehicleListing.PriceType.CONTACT:
+            attrs["original_price"] = None
+        elif original is not None and (price is None or original <= price):
+            raise serializers.ValidationError({"original_price": "قیمت قبل از تخفیف باید بیشتر از قیمت فعلی باشد."})
 
         if self.instance is None:
             if retained_image_ids:

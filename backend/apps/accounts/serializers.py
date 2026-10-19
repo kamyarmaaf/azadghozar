@@ -604,7 +604,8 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
         return value.strip()
 
     def validate_business_phone(self, value: str) -> str:
-        return value.strip()
+        from apps.businesses.validation import normalize_business_phone
+        return normalize_business_phone(value)
 
     def validate_business_description(self, value: str) -> str:
         return value.strip()
@@ -649,7 +650,9 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(str(exc)) from exc
 
     def update(self, instance: User, validated_data: dict) -> User:
-        old_photo = instance.profile_photo.name if "profile_photo" in validated_data else ""
+        old_images = [(field, getattr(instance, field).name, getattr(instance, field).storage)
+                      for field in ("profile_photo", "business_logo", "business_cover")
+                      if field in validated_data and getattr(instance, field).name]
         review_fields = {
             "business_name",
             "business_phone",
@@ -663,31 +666,23 @@ class UserProfileUpdateSerializer(serializers.ModelSerializer):
             for field in review_fields
         )
         user = super().update(instance, validated_data)
-        if old_photo and old_photo != user.profile_photo.name:
-            storage = user.profile_photo.storage
-            transaction.on_commit(lambda: storage.delete(old_photo))
-        if user.role in {User.Role.GALLERY, User.Role.AGENCY}:
+        for field, old_name, storage in old_images:
+            if old_name != getattr(user, field).name:
+                transaction.on_commit(lambda storage=storage, name=old_name: storage.delete(name))
+        business_mapping = {"business_name": "name", "business_phone": "phone", "business_description": "description",
+                            "province": "province", "city": "city", "address": "address"}
+        changed_business_fields = set(validated_data).intersection(business_mapping)
+        if user.role in {User.Role.GALLERY, User.Role.AGENCY} and changed_business_fields:
             from apps.businesses.services import ensure_business_profile
 
             profile = ensure_business_profile(user)
             if profile is not None:
-                profile.name = user.business_name.strip() or user.display_name
-                profile.phone = user.business_phone
-                profile.description = user.business_description
-                profile.province = user.province
-                profile.city = user.city
-                profile.address = user.address
-                profile.save(
-                    update_fields=(
-                        "name",
-                        "phone",
-                        "description",
-                        "province",
-                        "city",
-                        "address",
-                        "updated_at",
-                    )
-                )
+                for field in changed_business_fields:
+                    value = getattr(user, field)
+                    if field == "business_name":
+                        value = value.strip() or user.display_name
+                    setattr(profile, business_mapping[field], value)
+                profile.save(update_fields=tuple(business_mapping[field] for field in changed_business_fields) + ("updated_at",))
                 if review_data_changed and profile.verification_status == "verified":
                     profile.verification_status = "pending"
                     profile.verification_note = ""

@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { normalizeAuthDigits } from '@/lib/auth-input';
+import { useOtpCountdown } from '@/hooks/use-otp-countdown';
 import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
 import { cn } from '@/lib/utils';
@@ -31,9 +33,12 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const busy = useRef(false);
+  const { seconds: countdown, start: startCountdown } = useOtpCountdown();
 
   const handlePasswordLogin = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy.current) return;
     setError('');
     setMessage('');
     if (!identifier.trim() || !password) {
@@ -42,14 +47,16 @@ export function LoginPage() {
     }
 
     try {
+      busy.current = true;
       const user = await loginWithPassword(identifier.trim(), password);
       navigateTo(user.dashboardPage);
     } catch (loginError) {
       setError(errorMessage(loginError));
-    }
+    } finally { busy.current = false; }
   };
 
   const handleSendOtp = async () => {
+    if (busy.current) return;
     setError('');
     setMessage('');
     if (phone.replace(/\D/g, '').length < 10) {
@@ -57,17 +64,21 @@ export function LoginPage() {
       return;
     }
 
+    if (countdown > 0) return;
     try {
-      await requestSmsLogin(phone);
+      busy.current = true;
+      const result = await requestSmsLogin(phone);
+      startCountdown(result.resendIn);
       setOtpSent(true);
-      setMessage('کد شش‌رقمی برای شما ارسال شد.');
+      setMessage('اگر حساب فعالی با این شماره وجود داشته باشد، کد تأیید ارسال می‌شود.');
     } catch (requestError) {
       setError(errorMessage(requestError));
-    }
+    } finally { busy.current = false; }
   };
 
   const handleSmsLogin = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy.current) return;
     setError('');
     if (!otpSent) {
       await handleSendOtp();
@@ -79,11 +90,12 @@ export function LoginPage() {
     }
 
     try {
+      busy.current = true;
       const user = await confirmSmsLogin(phone, smsCode);
       navigateTo(user.dashboardPage);
     } catch (loginError) {
       setError(errorMessage(loginError));
-    }
+    } finally { busy.current = false; }
   };
 
   return (
@@ -191,7 +203,8 @@ export function LoginPage() {
                     id="phone"
                     placeholder="۰۹۱۲۳۴۵۶۷۸۹"
                     value={phone}
-                    onChange={(event) => setPhone(event.target.value)}
+                    disabled={isLoading}
+                    onChange={(event) => { setPhone(normalizeAuthDigits(event.target.value)); setOtpSent(false); setSmsCode(''); setMessage(''); }}
                     className="pr-10 text-left"
                     dir="ltr"
                     type="tel"
@@ -204,10 +217,10 @@ export function LoginPage() {
                 type="button"
                 variant="outline"
                 onClick={handleSendOtp}
-                disabled={isLoading || phone.replace(/\D/g, '').length < 10}
+                disabled={isLoading || countdown > 0 || phone.replace(/\D/g, '').length < 10}
               >
                 {isLoading && <Loader2 className="size-4 animate-spin" />}
-                {otpSent ? 'ارسال مجدد کد' : 'ارسال کد تأیید'}
+                {countdown > 0 ? `ارسال مجدد تا ${countdown} ثانیه` : otpSent ? 'ارسال مجدد کد' : 'ارسال کد تأیید'}
               </Button>
 
               {otpSent && (
@@ -218,7 +231,7 @@ export function LoginPage() {
                     inputMode="numeric"
                     placeholder="۱۲۳۴۵۶"
                     value={smsCode}
-                    onChange={(event) => setSmsCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    onChange={(event) => setSmsCode(normalizeAuthDigits(event.target.value).replace(/\D/g, '').slice(0, 6))}
                     className="h-12 text-center text-xl tracking-[0.5em] font-mono"
                     dir="ltr"
                     maxLength={6}

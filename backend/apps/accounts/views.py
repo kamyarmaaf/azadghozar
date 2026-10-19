@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -20,6 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import (
     Referral,
+    ReferralPointEntry,
     RoleChangeRequest,
     User,
 )
@@ -31,6 +31,7 @@ from apps.accounts.serializers import (
     RoleChangeRequestCreateSerializer,
     RoleChangeRequestSerializer,
     RoleChangeReviewSerializer,
+    SELF_SERVICE_ROLE_TRANSITIONS,
     SignupRequestOTPSerializer,
     SignupCompleteSerializer,
     UserProfileUpdateSerializer,
@@ -194,18 +195,18 @@ class SignupVerifyOTPView(APIView):
                 )
 
                 if referrer is not None:
-                    reward_value = settings.REFERRAL_REWARD_VALUE
-                    Referral.objects.create(
+                    from apps.accounts.services.referral_points import award_referral_points
+
+                    referral = Referral.objects.create(
                         referrer=referrer,
                         referee=user,
                         code=referral_code,
-                        reward_value=reward_value,
+                        reward_type=Referral.RewardType.POINTS,
+                        reward_value=0,
+                        reward_claimed=True,
+                        claimed_at=timezone.now(),
                     )
-                    User.objects.filter(pk=referrer.pk).update(
-                        referral_earnings=(
-                            F("referral_earnings") + reward_value
-                        )
-                    )
+                    award_referral_points(referral)
 
         except IntegrityError as exc:
             raise ValidationError(
@@ -534,12 +535,6 @@ class PasswordResetConfirmView(APIView):
         serializer.is_valid(raise_exception=True)
         phone_number = serializer.validated_data["phone_number"]
 
-        verify_otp(
-            phone_number=phone_number,
-            purpose=PASSWORD_RESET_PURPOSE,
-            code=serializer.validated_data["otp"],
-        )
-
         user = User.objects.filter(
             phone_number=phone_number,
             is_active=True,
@@ -558,6 +553,12 @@ class PasswordResetConfirmView(APIView):
             raise ValidationError(
                 {"new_password": exc.messages}
             ) from exc
+
+        verify_otp(
+            phone_number=phone_number,
+            purpose=PASSWORD_RESET_PURPOSE,
+            code=serializer.validated_data["otp"],
+        )
 
         user.set_password(serializer.validated_data["new_password"])
         user.save(update_fields=["password"])
@@ -578,9 +579,14 @@ class MeView(APIView):
             status=status.HTTP_200_OK,
         )
 
+    @transaction.atomic
     def patch(self, request):
+        from apps.businesses.models import BusinessProfile
+        # Match team/review writes: lock business before its owner.
+        BusinessProfile.objects.select_for_update().filter(owner_id=request.user.pk).first()
+        user = User.objects.select_for_update().get(pk=request.user.pk)
         serializer = UserProfileUpdateSerializer(
-            request.user,
+            user,
             data=request.data,
             partial=True,
         )
@@ -640,6 +646,37 @@ class ReferralStatsView(APIView):
                 "records": ReferralSerializer(records, many=True).data,
             }
         )
+
+
+class ReferralPointsPagination(CursorPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 50
+    ordering = "-id"
+
+
+class ReferralPointsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.operations.models import SiteSettings
+        config = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
+        entries = ReferralPointEntry.objects.filter(user=request.user)
+        paginator = ReferralPointsPagination()
+        page = paginator.paginate_queryset(entries, request, view=self)
+        response = paginator.get_paginated_response([
+            {"id": entry.id, "points": entry.points, "reason": entry.reason,
+             "reason_label": entry.get_reason_display(), "created_at": entry.created_at}
+            for entry in page
+        ])
+        response.data.update({
+            "balance": entries.aggregate(total=Sum("points"))["total"] or 0,
+            "referral_count": request.user.referral_rewards.count(),
+            "inviter_points": config.referral_inviter_points,
+            "invitee_points": config.referral_invitee_points,
+            "redemption_enabled": False,
+        })
+        return response
 
 
 class ReferralClaimView(APIView):
@@ -743,6 +780,7 @@ class RoleChangePendingView(APIView):
         return Response(
             {
                 "next": paginator.get_next_link(),
+                  "previous": paginator.get_previous_link(),
                 "requests": RoleChangeRequestSerializer(
                     page,
                     many=True,
@@ -759,6 +797,9 @@ class RoleChangeReviewView(APIView):
         serializer = RoleChangeReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        if self.decision == RoleChangeRequest.Status.REJECTED and not serializer.validated_data.get("admin_note"):
+            raise ValidationError({"admin_note": "دلیل رد درخواست را وارد کنید."})
+
         with transaction.atomic():
             role_request = get_object_or_404(
                 RoleChangeRequest.objects.select_for_update().select_related(
@@ -771,6 +812,18 @@ class RoleChangeReviewView(APIView):
                     {"detail": "This request was already reviewed."},
                     status=status.HTTP_409_CONFLICT,
                 )
+
+            if self.decision == RoleChangeRequest.Status.APPROVED:
+                user = role_request.user
+                if (
+                    not user.is_active or user.is_staff or user.is_superuser
+                    or user.role != role_request.from_role
+                    or role_request.to_role not in SELF_SERVICE_ROLE_TRANSITIONS.get(user.role, set())
+                ):
+                    return Response(
+                        {"detail": "نقش یا دسترسی کاربر تغییر کرده یا این تغییر نقش مجاز نیست. درخواست را رد و مجدداً ثبت کنید."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
 
             role_request.status = self.decision
             role_request.admin_note = serializer.validated_data.get(
@@ -806,6 +859,12 @@ class RoleChangeReviewView(APIView):
                         verification_note="Role changed by account owner.",
                         verified_at=None,
                     )
+
+            from apps.operations.models import Notification
+            Notification.objects.create(
+                user=role_request.user,
+                title=f"درخواست تغییر نقش به {role_request.get_to_role_display()}: {role_request.get_status_display()}",
+            )
 
         return Response(RoleChangeRequestSerializer(role_request).data)
 

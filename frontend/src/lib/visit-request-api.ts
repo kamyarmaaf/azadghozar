@@ -85,14 +85,14 @@ export function fetchManagedListingVisitRequests(nextUrl?: string | null) {
 export function updateManagedListingVisitRequest(
   id: string,
   status: Exclude<VisitRequestStatus, 'pending'>,
-  ownerNote = '',
+  ownerNote?: string,
 ) {
   return apiRequest<ListingVisitRequest>(
     `/service-requests/visits/managed/${encodeURIComponent(id)}/`,
     {
       method: 'PATCH',
       authenticated: true,
-      body: JSON.stringify({ status, owner_note: ownerNote }),
+      body: JSON.stringify({ status, ...(ownerNote !== undefined ? { owner_note: ownerNote } : {}) }),
     },
   );
 }

@@ -33,6 +33,18 @@ export interface BusinessProfile {
   license_number?: string;
   national_id?: string;
   verification_note?: string;
+  postal_code?: string;
+  license_issuer?: string;
+  license_expires_at?: string | null;
+  company_registration_number?: string;
+  economic_code?: string;
+  authorized_representative_name?: string;
+  import_license_number?: string;
+  import_license_issuer?: string;
+  import_license_expires_at?: string | null;
+  business_card_number?: string;
+  represented_brands?: string[];
+
 }
 
 export interface BusinessMember {
@@ -151,33 +163,16 @@ export async function fetchMyBusiness(): Promise<BusinessProfile> {
   return normalizeBusiness(response);
 }
 
-export async function updateMyBusiness(input: {
-  name: string;
-  phone: string;
-  province: string;
-  city: string;
-  address: string;
-  description: string;
-  licenseNumber: string;
-  nationalId: string;
-}): Promise<BusinessProfile> {
-  const response = await apiRequest<BusinessProfile>(
-    '/businesses/me/profile/',
-    {
-      method: 'PATCH',
-      authenticated: true,
-      body: JSON.stringify({
-        name: input.name,
-        phone: input.phone,
-        province: input.province,
-        city: input.city,
-        address: input.address,
-        description: input.description,
-        license_number: input.licenseNumber,
-        national_id: input.nationalId,
-      }),
-    },
-  );
+export type BusinessProfileUpdate = Partial<Pick<BusinessProfile,
+  'name' | 'phone' | 'province' | 'city' | 'address' | 'description' | 'postal_code' |
+  'license_number' | 'license_issuer' | 'license_expires_at' | 'national_id' |
+  'company_registration_number' | 'economic_code' | 'authorized_representative_name' |
+  'import_license_number' | 'import_license_issuer' | 'import_license_expires_at' |
+  'business_card_number' | 'represented_brands' | 'website' | 'working_hours'>>;
+export async function updateMyBusiness(input: BusinessProfileUpdate): Promise<BusinessProfile> {
+  const response = await apiRequest<BusinessProfile>('/businesses/me/profile/', {
+    method: 'PATCH', authenticated: true, body: JSON.stringify(input),
+  });
   return normalizeBusiness(response);
 }
 
@@ -208,6 +203,13 @@ export function addBusinessMember(input: {
   });
 }
 
+export function updateBusinessMember(id: number, input: Pick<BusinessMember,
+  'role' | 'status' | 'can_manage_listings' | 'can_manage_members'>): Promise<BusinessMember> {
+  return apiRequest<BusinessMember>(`/businesses/me/members/${id}/`, {
+    method: 'PATCH', authenticated: true, body: JSON.stringify(input),
+  });
+}
+
 export function removeBusinessMember(id: number): Promise<void> {
   return apiRequest<void>(`/businesses/me/members/${id}/`, {
     method: 'DELETE',
@@ -229,6 +231,7 @@ export function fetchAdminBusinesses(input: {
   kind?: BusinessKind;
   status?: VerificationStatus;
   nextUrl?: string;
+  signal?: AbortSignal;
 } = {}): Promise<CursorPage<BusinessProfile>> {
   const params = new URLSearchParams();
   if (input.kind) params.set('kind', input.kind);
@@ -238,7 +241,7 @@ export function fetchAdminBusinesses(input: {
     : `/businesses/admin/profiles/?${params.toString()}`;
   return apiRequest<CursorPage<BusinessProfile>>(
     path,
-    { authenticated: true },
+    { authenticated: true, signal: input.signal },
   );
 }
 
@@ -266,13 +269,14 @@ export function reviewBusiness(
 export function fetchAdminSubscriptions(
   status = 'pending',
   nextUrl?: string,
+  signal?: AbortSignal,
 ): Promise<CursorPage<BusinessSubscription>> {
   const path = nextUrl
     ? adminBusinessPagePath(nextUrl, '/businesses/admin/subscriptions/')
     : `/businesses/admin/subscriptions/?status=${encodeURIComponent(status)}`;
   return apiRequest<CursorPage<BusinessSubscription>>(
     path,
-    { authenticated: true },
+    { authenticated: true, signal },
   );
 }
 
@@ -289,4 +293,10 @@ export function reviewSubscription(
       body: JSON.stringify({ action, note }),
     },
   );
+}
+
+export async function fetchAdminBusinessDetail(id: number, signal?: AbortSignal): Promise<BusinessProfile> {
+  return normalizeBusiness(await apiRequest<BusinessProfile>(`/businesses/admin/profiles/${id}/`, {
+    authenticated: true, cache: 'no-store', signal,
+  }));
 }
