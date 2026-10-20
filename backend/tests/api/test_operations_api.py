@@ -211,3 +211,24 @@ def test_unchanged_case_review_does_not_duplicate_notice(api_client, buyer_user,
     assert Notification.objects.filter(user=buyer_user).count() == 1
     assert api_client.patch(url, {**payload, "response": "Updated response"}, format="json").status_code == 200
     assert Notification.objects.filter(user=buyer_user).count() == 2
+
+
+def test_notification_and_history_pages_are_bounded_private_and_navigation_is_real(api_client, buyer_user, staff_user):
+    Notification.objects.bulk_create([Notification(user=buyer_user, title=f"Paged notice {i}") for i in range(25)])
+    Notification.objects.create(user=staff_user, title="Private outsider")
+    for index in range(25):
+        listing = create_active_listing(staff_user, model_name=f"History {index}")
+        ListingActivity.objects.create(listing=listing, user=buyer_user, kind="view")
+    api_client.force_authenticate(buyer_user)
+    for resource in ("notifications", "history"):
+        first = api_client.get(BASE + resource + "/")
+        second = api_client.get(BASE + resource + "/?page=2")
+        assert first.status_code == second.status_code == 200
+        assert first.data["count"] == second.data["count"] == 25
+        assert len(first.data["results"]) == 20
+        assert len(second.data["results"]) == 5
+        assert first.data["next"] and not first.data["previous"]
+        assert second.data["previous"] and not second.data["next"]
+        assert not ({row["id"] for row in first.data["results"]} & {row["id"] for row in second.data["results"]})
+    api_client.force_authenticate(staff_user)
+    assert api_client.post(BASE + "notifications/", {"title": "Broadcast"}, format="json").status_code == 405

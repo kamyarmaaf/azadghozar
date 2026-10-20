@@ -1,5 +1,5 @@
 import { apiRequest, getAccessToken } from './api';
-export interface Page<T> { results: T[]; count: number; next: string | null }
+export interface Page<T> { results: T[]; count: number; next: string | null; previous?: string | null }
 export interface PublicConfiguration {
   settings: { site_name: string; support_phone: string; support_email: string; announcement: string; newsletter_enabled: boolean; referral_inviter_points: number; referral_invitee_points: number };
   banners: { id: number; title: string; image: string; target_path: string }[];
@@ -39,7 +39,7 @@ export function recordContact(id: number) {
   if (!getAccessToken()) return Promise.resolve();
   return apiRequest(`/operations/contact/${id}/`, { method: 'POST', authenticated: true }).catch(() => undefined);
 }
-export function operations<T>(path: string, options: { method?: string; body?: BodyInit } = {}) {
+export function operations<T>(path: string, options: { method?: string; body?: BodyInit; signal?: AbortSignal } = {}) {
   return apiRequest<T>(`/operations/${path}`, { authenticated: true, ...options });
 }
 

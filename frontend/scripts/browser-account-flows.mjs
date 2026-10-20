@@ -4,14 +4,15 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE?pathToFileURL(process.env.PLAYWRIGHT_MODULE).href:'playwright');
 const browser=await chromium.launch({headless:true,executablePath:process.env.BROWSER_EXECUTABLE});
 const context=await browser.newContext({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
-const page=await context.newPage(); const results=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
-const base='http://localhost:3001', api='http://localhost:8001/api/v1';
+const page=await context.newPage(); page.setDefaultTimeout(90000); const results=[],errors=[];page.on('pageerror',e=>errors.push(e.message));
+const base=process.env.BROWSER_BASE_URL || 'http://localhost:3001', api='http://localhost:8001/api/v1';
+assert.ok(['http://localhost:3001', 'http://localhost:3002'].includes(base), 'Real mutation tests require an isolated frontend');
 const profileName='تست مرورگر '+Date.now();
 const {listingId}=JSON.parse(await readFile('artifacts/browser-audit/flow-results.json','utf8'));
 const vehicle=await (await fetch(api+`/catalog/listings/${listingId}/`)).json();
 async function step(name,fn){try{await fn();results.push({name,passed:true});console.log('PASS '+name);}catch(error){results.push({name,passed:false,error:error.message});await page.screenshot({path:'artifacts/browser-audit/account-failure.png',fullPage:true});throw error;}finally{await writeFile('artifacts/browser-audit/account-results.json',JSON.stringify({results,errors},null,2));}}
 try{
- await page.goto(base+'/login',{waitUntil:'networkidle'});await page.getByLabel('شماره موبایل یا نام کاربری').fill('browser-audit-buyer');await page.getByLabel('رمز عبور',{exact:true}).fill('Browser-Fixture-2026!');await page.getByRole('button',{name:'ورود به حساب کاربری',exact:true}).click();await page.waitForURL('**/dashboard/buyer');
+ const configuration=page.waitForResponse(response=>response.url().includes('/operations/public/'),{timeout:90000}); await page.goto(base+'/login',{waitUntil:'networkidle',timeout:90000});assert.equal(new URL((await configuration).url()).origin,'http://localhost:8001','Must use isolated API before fixture login');await page.getByLabel('شماره موبایل یا نام کاربری').fill('browser-audit-buyer');await page.getByLabel('رمز عبور',{exact:true}).fill('Browser-Fixture-2026!');await page.getByRole('button',{name:'ورود به حساب کاربری',exact:true}).click();await page.waitForURL('**/dashboard/buyer');
  await step('search requests real matching listings and survives refresh',async()=>{
   await page.goto(base+'/cars',{waitUntil:'networkidle'});const response=page.waitForResponse(r=>r.url().includes('/catalog/listings/')&&decodeURIComponent(r.url()).includes('q=')&&r.request().method()==='GET');
   await page.getByLabel('جست‌وجوی آگهی',{exact:true}).fill(vehicle.model_name); const data=await(await response).json();assert.equal(data.results.some(row=>row.id===listingId),true);

@@ -1,11 +1,13 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNotifications } from '@/stores/notifications';
 import { useAuth } from '@/stores/auth';
+import { ApiError } from '@/lib/api';
 import { operations, type Page } from '@/lib/operations-api';
 import { type PublicListingSummary } from '@/lib/listing-api';
 import { PublicListingCard } from '@/components/vehicle/PublicListingCard';
 import { Button } from '@/components/ui/button';
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
 
 function ErrorMessage({ error }: { error: string }) { return error ? <p role="alert" className="my-3 text-sm text-red-700">{error}</p> : null; }
 
@@ -16,7 +18,7 @@ export function NotificationPanel() {
 
 function NotificationContent() {
   const [open, setOpen] = useState(false);
-  const { items, nextPage, loading, unreadCount, error, mutatingIds, load, refreshCount, mark, markAll } = useNotifications();
+  const { items, page, nextPage, previousPage, loading, unreadCount, error, mutatingIds, load, refreshCount, mark, markAll, cancelList, cancelRequests } = useNotifications();
   useEffect(() => {
     void refreshCount();
     const refresh = () => { if (document.visibilityState === 'visible') void refreshCount(); };
@@ -24,53 +26,101 @@ function NotificationContent() {
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      cancelRequests();
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [refreshCount]);
-  useEffect(() => { if (open) { void load(); void refreshCount(true); } }, [open, load, refreshCount]);
-  return <div className="relative">
-    <Button variant="outline" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+  }, [refreshCount, cancelRequests]);
+  useEffect(() => { if (open) { void load(); void refreshCount(true); } return () => cancelList(); }, [open, load, refreshCount, cancelList]);
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><Button variant="outline" aria-expanded={open}>
       اعلان‌ها {unreadCount !== null && unreadCount > 0 && <span aria-label="اعلان خوانده‌نشده" className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{unreadCount.toLocaleString('fa-IR')}</span>}
-    </Button>
-    {open && <section aria-label="اعلان‌ها" className="absolute z-40 end-0 top-12 w-80 max-w-[85vw] max-h-96 overflow-auto rounded-xl border bg-background p-4 shadow-lg">
+    </Button></PopoverTrigger>
+    <PopoverContent role="region" aria-label="اعلان‌ها" dir="rtl" align="end" sideOffset={8} collisionPadding={16} className="z-40 w-80 max-w-[85vw] max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-auto rounded-xl border bg-background p-4 shadow-lg motion-reduce:animate-none">
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="ghost" disabled={loading || Boolean(mutatingIds.length)} onClick={() => { void load(); void refreshCount(true); }}>به‌روزرسانی</Button>
-        <Button size="sm" variant="ghost" disabled={!items.some((notice) => !notice.is_read) || Boolean(mutatingIds.length)} onClick={() => void markAll()}>همه را خواندم</Button>
+        <Button size="sm" variant="ghost" disabled={loading || Boolean(mutatingIds.length)} onClick={() => { void load(page); void refreshCount(true); }}>به‌روزرسانی</Button>
+        <Button size="sm" variant="ghost" disabled={loading || !items.some((notice) => !notice.is_read) || Boolean(mutatingIds.length)} onClick={() => void markAll()}>خواندن این صفحه و قدیمی‌ترها</Button>
       </div>
       <ErrorMessage error={error} />
       {loading && <p role="status">در حال دریافت…</p>}
       {!loading && !error && !items.length && <p>اعلانی ندارید.</p>}
       {items.map((notice) => <article key={notice.id} className="border-b py-3 text-sm">
-        <p className={notice.is_read ? 'text-muted-foreground' : 'font-semibold'}>{notice.title}</p>
+        <p className={`break-words whitespace-pre-wrap ${notice.is_read ? 'text-muted-foreground' : 'font-semibold'}`}>{notice.title}</p>
         <small>{new Date(notice.created_at).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</small>
-        {!notice.is_read && <Button size="sm" variant="ghost" disabled={Boolean(mutatingIds.length)} onClick={() => void mark(notice.id)}>خواندم</Button>}
+        {!notice.is_read && <Button size="sm" variant="ghost" disabled={loading || Boolean(mutatingIds.length)} onClick={() => void mark(notice.id)}>خواندم</Button>}
       </article>)}
-      {nextPage && <Button disabled={loading} onClick={() => void load(false)}>بیشتر</Button>}
-    </section>}
-  </div>;
+      {error && <Button size="sm" variant="outline" disabled={loading || Boolean(mutatingIds.length)} onClick={() => void load(page)}>تلاش دوباره</Button>}
+      <nav aria-label="صفحه‌بندی اعلان‌ها" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <Button size="sm" variant="outline" disabled={!previousPage || loading || Boolean(mutatingIds.length)} onClick={() => previousPage && void load(previousPage)}>قبلی</Button>
+        <span className="text-xs" aria-live="polite">صفحه {page.toLocaleString('fa-IR')}</span>
+        <Button size="sm" variant="outline" disabled={!nextPage || loading || Boolean(mutatingIds.length)} onClick={() => nextPage && void load(nextPage)}>بعدی</Button>
+      </nav>
+    </PopoverContent>
+  </Popover>;
 }
 
 export function ViewingHistoryPanel() {
+  const userId = useAuth(state => state.currentUser?.id);
+  return userId ? <ViewingHistoryContent key={userId} /> : null;
+}
+
+function ViewingHistoryContent() {
   const [items, setItems] = useState<PublicListingSummary[]>([]);
   const [page, setPage] = useState(1);
   const [next, setNext] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const clearController = useRef<AbortController | null>(null);
+  useEffect(() => () => { clearController.current?.abort(); }, []);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setLoading(true);
-    operations<Page<PublicListingSummary>>(`history/?page=${page}`).then(data => {
-      if (active) { setItems(old => page === 1 ? data.results : [...old, ...data.results]); setNext(Boolean(data.next)); setError(''); }
-    }).catch(e => active && setError(e.message)).finally(() => active && setLoading(false));
-    return () => { active = false; };
-  }, [page]);
-  async function clear() {
-    try { await operations('history/clear/', { method: 'DELETE' }); setItems([]); setNext(false); }
-    catch (e) { setError(e instanceof Error ? e.message : 'خطا'); }
+    setError('');
+    void operations<Page<PublicListingSummary>>(`history/?page=${page}`, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) { setItems(data.results); setNext(Boolean(data.next)); }
+    }).catch(failure => {
+      if (controller.signal.aborted) return;
+      if (failure instanceof ApiError && failure.status === 404 && page > 1) setPage(current => current - 1);
+      else setError(failure instanceof Error ? failure.message : 'دریافت تاریخچه انجام نشد.');
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [page, revision]);
+  function changePage(value: number) {
+    setItems([]); setLoading(true); setPage(value);
   }
-  return <section><div className="flex justify-between mb-5"><h2 className="font-bold">آخرین خودروهای مشاهده‌شده</h2><Button variant="outline" disabled={!items.length || loading} onClick={() => void clear()}>پاک کردن تاریخچه</Button></div><ErrorMessage error={error} />{!loading && !items.length && <p>هنوز بازدیدی ثبت نشده است.</p>}<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">{items.map(item => <PublicListingCard key={item.id} listing={item} />)}</div>{loading && <p role="status">در حال دریافت…</p>}{next && <Button disabled={loading} onClick={() => setPage(p => p + 1)}>بیشتر</Button>}</section>;
+  async function clear() {
+    if (clearController.current || loading) return;
+    const controller = new AbortController();
+    clearController.current = controller;
+    setClearing(true); setError('');
+    try {
+      await operations('history/clear/', { method: 'DELETE', signal: controller.signal });
+      if (!controller.signal.aborted) {
+        setItems([]); setNext(false); setPage(1); setRevision(value => value + 1);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'پاک کردن تاریخچه انجام نشد.');
+    } finally {
+      clearController.current = null;
+      if (!controller.signal.aborted) setClearing(false);
+    }
+  }
+  return <section aria-label="تاریخچه بازدید">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h2 className="font-bold">آخرین خودروهای مشاهده‌شده</h2><Button variant="outline" disabled={!items.length || loading || clearing} onClick={() => void clear()}>{clearing ? 'در حال پاک کردن…' : 'پاک کردن تاریخچه'}</Button></div>
+    <ErrorMessage error={error} />
+    {error && <Button variant="outline" disabled={loading || clearing} onClick={() => setRevision(value => value + 1)}>تلاش دوباره</Button>}
+    {!loading && !error && !items.length && <p>هنوز بازدیدی ثبت نشده است.</p>}
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">{!loading && items.map(item => <PublicListingCard key={item.id} listing={item} />)}</div>
+    {loading && <p role="status">در حال دریافت…</p>}
+    <nav aria-label="صفحه‌بندی تاریخچه" className="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <Button variant="outline" disabled={page === 1 || loading || clearing} onClick={() => changePage(page - 1)}>قبلی</Button>
+      <span className="text-sm" aria-live="polite">صفحه {page.toLocaleString('fa-IR')}</span>
+      <Button variant="outline" disabled={!next || loading || clearing || Boolean(error)} onClick={() => changePage(page + 1)}>بعدی</Button>
+    </nav>
+  </section>;
 }
 
 interface Analytics { days: { day: string; views: number; contacts: number }[]; totals: { views: number; contacts: number } }

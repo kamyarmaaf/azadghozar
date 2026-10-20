@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from apps.content.models import Article, EducationalVideo, FrequentlyAskedQuestion
 from apps.catalog.models import VehicleListing
-from .models import HomepageBanner, Notification, OrganizationCase, OrganizationPermit, SiteSettings
+from .models import HomepageBanner, Notification, NotificationBroadcast, OrganizationCase, OrganizationPermit, SiteSettings
 
 
 class UploadValidationMixin:
@@ -97,3 +97,17 @@ class PermitSerializer(serializers.ModelSerializer):
         if attrs.get("status") == "rejected" and not attrs.get("note", self.instance.note if self.instance else "").strip():
             raise serializers.ValidationError({"note": "علت رد را وارد کنید."})
         return attrs
+
+
+class BroadcastCreateSerializer(serializers.Serializer):
+    request_key = serializers.UUIDField()
+    title = serializers.CharField(max_length=250, trim_whitespace=True, allow_blank=False)
+
+
+class BroadcastSerializer(serializers.ModelSerializer):
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+
+    class Meta:
+        model = NotificationBroadcast
+        fields = ("id", "request_key", "title", "status", "status_label", "audience_count", "delivered_count", "last_error", "created_at")
+        read_only_fields = fields

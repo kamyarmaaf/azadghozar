@@ -1,6 +1,7 @@
 from datetime import timedelta
 from django.db import transaction
 from django.db.models import Count, Max, Q, OuterRef, Subquery
+from django.contrib.auth import get_user_model
 from django.db.models.functions import TruncDate
 from django.core.cache import cache
 from django.utils import timezone
@@ -18,8 +19,8 @@ from apps.catalog.models import VehicleListing, VehicleListingImage
 from apps.catalog.serializers import VehicleListingSummarySerializer
 from apps.businesses.models import BusinessProfile
 from apps.service_requests.providers import capabilities
-from .models import ListingActivity, Notification, NewsletterSubscriber, SiteSettings, HomepageBanner, OrganizationCase
-from .serializers import ArticleEditor, VideoEditor, FAQEditor, BannerEditor, SettingsSerializer, NotificationSerializer, CaseSerializer, CaseReviewSerializer, PermitSerializer
+from .models import ListingActivity, Notification, NotificationBroadcast, NewsletterSubscriber, SiteSettings, HomepageBanner, OrganizationCase
+from .serializers import ArticleEditor, VideoEditor, FAQEditor, BannerEditor, SettingsSerializer, NotificationSerializer, CaseSerializer, CaseReviewSerializer, PermitSerializer, BroadcastCreateSerializer, BroadcastSerializer
 
 
 class Pages(PageNumberPagination):
@@ -248,3 +249,55 @@ class PermitViewSet(EditorViewSet):
 
     def perform_update(self, serializer):
         serializer.save(reviewed_by=self.request.user)
+
+
+class NotificationBroadcastViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
+    permission_classes = [IsAdminUser]
+    pagination_class = Pages
+    serializer_class = BroadcastSerializer
+    queryset = NotificationBroadcast.objects.all()
+    http_method_names = ["get", "post", "head", "options"]
+
+    @action(detail=False, methods=["get"])
+    def audience(self, request):
+        return Response({"active_users": get_user_model().objects.filter(is_active=True).count()})
+
+    def create(self, request):
+        serializer = BroadcastCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        audience = get_user_model().objects.filter(is_active=True).aggregate(total=Count("pk"), upper=Max("pk"))
+        item, created = NotificationBroadcast.objects.get_or_create(
+            request_key=serializer.validated_data["request_key"],
+            defaults={"created_by": request.user, "title": serializer.validated_data["title"],
+                      "audience_count": audience["total"], "upper_user_id": audience["upper"] or 0},
+        )
+        if item.created_by_id != request.user.pk or item.title != serializer.validated_data["title"]:
+            return Response({"detail": "این شناسه قبلاً برای ارسال دیگری استفاده شده است."}, status=409)
+        if created or item.status in {"queued", "failed"}:
+            return self._enqueue(item.pk)
+        return Response(self.get_serializer(item).data, status=200)
+
+    def _enqueue(self, pk):
+        from .tasks import enqueue_broadcast
+        with transaction.atomic():
+            item = NotificationBroadcast.objects.select_for_update().get(pk=pk)
+            if item.status == "completed":
+                return Response(self.get_serializer(item).data)
+            try:
+                enqueue_broadcast(item.pk)
+            except Exception:
+                item.status = "failed"
+                item.last_error = "اتصال به صف ارسال برقرار نشد؛ دوباره تلاش کنید."
+                item.save(update_fields=["status", "last_error", "updated_at"])
+                return Response({"detail": item.last_error, "broadcast": self.get_serializer(item).data}, status=503)
+            item.status = "queued"
+            item.last_error = ""
+            item.save(update_fields=["status", "last_error", "updated_at"])
+            return Response(self.get_serializer(item).data, status=202)
+
+    @action(detail=True, methods=["post"])
+    def retry(self, request, pk=None):
+        item = self.get_object()
+        if item.status != "failed":
+            return Response({"detail": "فقط ارسال متوقف‌شده قابل ادامه است."}, status=409)
+        return self._enqueue(item.pk)

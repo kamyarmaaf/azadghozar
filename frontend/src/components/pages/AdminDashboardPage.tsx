@@ -1,4 +1,6 @@
 'use client';
+import { AdminBroadcastPanel } from '@/components/dashboard/AdminBroadcastPanel';
+import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
 import { ContentManagementPanel, SystemSettingsPanel } from '@/components/dashboard/ContentManagementPanel';
 
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
@@ -44,7 +46,7 @@ import {
   Users, Car, FileText,
   LayoutDashboard, Store, Building2, Settings, ClipboardList,
   CheckCircle, XCircle, Clock, Shield,
-  UserCog, ArrowLeftRight, Loader2, ChevronDown, Flame, Sparkles
+  UserCog, ArrowLeftRight, Loader2, ChevronDown, Flame, Sparkles, Bell
 } from 'lucide-react';
 
 function ListingApprovalMenu({
@@ -306,6 +308,7 @@ export function AdminDashboardPage() {
     { value: 'galleries', label: 'نمایشگاه‌ها', icon: Building2 },
     { value: 'services', label: 'خدمات', icon: ClipboardList },
     { value: 'role-requests', label: 'درخواست نقش', icon: UserCog },
+    { value: 'broadcasts', label: 'اعلان همگانی', icon: Bell },
     { value: 'content', label: 'مدیریت محتوا', icon: FileText },
     { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
   ];
@@ -321,7 +324,7 @@ export function AdminDashboardPage() {
     <div className="py-8 px-4">
       <div className="max-w-7xl mx-auto">
         {/* Top Bar */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div className="flex items-center gap-4">
             <Avatar className="size-11">
               <AvatarFallback className="bg-gradient-brand text-white text-sm font-bold">
@@ -333,15 +336,16 @@ export function AdminDashboardPage() {
               <p className="text-sm text-muted-foreground">{currentUser?.name || 'مدیر سیستم'}</p>
             </div>
           </div>
+          <NotificationPanel />
         </div>
         <p className="mb-6 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
           صف‌های زیر داده واقعی را نشان می‌دهند. آمار کل کاربران، بازدید و درآمد تا زمان راه‌اندازی گزارش‌گیری قابل اتکا نمایش داده نمی‌شود.
         </p>
 
         {/* Tabs */}
-        <Tabs value={activeTab} onValueChange={changeTab}>
+        <Tabs dir="rtl" value={activeTab} onValueChange={changeTab}>
           <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="w-full md:w-auto flex">
+            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -608,6 +612,8 @@ export function AdminDashboardPage() {
           <TabsContent value="services" className="mt-6">
             <AdminServiceRequestsPanel />
           </TabsContent>
+
+          <TabsContent value="broadcasts" className="mt-6"><AdminBroadcastPanel /></TabsContent>
 
           <TabsContent value="content" className="mt-6">
             <ContentManagementPanel />

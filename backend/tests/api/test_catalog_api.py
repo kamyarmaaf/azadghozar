@@ -1247,3 +1247,68 @@ def test_inspection_filter_is_optional_and_composes_with_ranges(api_client, buye
     assert {row["id"] for row in response.data["results"]} == {checked.pk, plain.pk}
     filtered = api_client.get(url, {"is_inspected": "true", "mileage_max": 1500, "price_min": 200})
     assert [row["id"] for row in filtered.data["results"]] == [checked.pk]
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_managed_summary_is_private_global_and_bounded(api_client, buyer_user, staff_user, django_assert_num_queries):
+    url = reverse("catalog:vehicle-listing-mine-summary")
+    assert api_client.get(url).status_code in (401, 403)
+    create_active_listing(buyer_user, price=100, view_count=7)
+    create_active_listing(buyer_user, status="pending", price=300, view_count=5)
+    create_active_listing(buyer_user, status="sold", price=None, price_type="contact", view_count=2)
+    create_active_listing(staff_user, price=900, view_count=99)
+    api_client.force_authenticate(user=buyer_user)
+    with django_assert_num_queries(1):
+        response = api_client.get(url, {"q": "no match", "status": "rejected", "page": 999})
+    assert response.status_code == 200
+    assert response.data == {"total": 3, "active": 1, "pending": 1, "views": 14, "average_price": 200}
+    api_client.force_authenticate(user=staff_user)
+    assert api_client.get(url).data["total"] == 1  # staff still sees only managed inventory
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_managed_summary_empty_and_membership_scope(api_client, buyer_user, staff_user):
+    from apps.businesses.models import BusinessMembership, BusinessProfile
+    api_client.force_authenticate(user=buyer_user)
+    url = reverse("catalog:vehicle-listing-mine-summary")
+    assert api_client.get(url).data == {"total": 0, "active": 0, "pending": 0, "views": 0, "average_price": None}
+    business = BusinessProfile.objects.create(owner=staff_user, name="Managed", slug="managed-summary")
+    create_active_listing(staff_user, business=business, view_count=8)
+    membership = BusinessMembership.objects.create(business=business, user=buyer_user, status="active", can_manage_listings=True)
+    assert api_client.get(url).data["total"] == 1
+    membership.can_manage_listings = False
+    membership.save()
+    assert api_client.get(url).data["total"] == 0
+    membership.can_manage_listings = True
+    membership.status = BusinessMembership.Status.DISABLED
+    membership.save()
+    assert api_client.get(url).data["total"] == 0
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_mine_pagination_filters_and_deletion_past_one_hundred(api_client, buyer_user, staff_user):
+    for index in range(105):
+        create_active_listing(buyer_user, model_name=f"PageCar {index:03}", status="pending", price=100 + index)
+    create_active_listing(buyer_user, model_name="Other", status="active")
+    create_active_listing(staff_user, model_name="PageCar outsider", status="pending")
+    api_client.force_authenticate(user=buyer_user)
+    url = reverse("catalog:vehicle-listing-list")
+    params = {"mine": "true", "q": "PageCar", "status": "pending", "ordering": "cheapest", "page_size": 20}
+    seen = []
+    for page in range(1, 7):
+        response = api_client.get(url, {**params, "page": page})
+        assert response.status_code == 200
+        assert response.data["count"] == 105
+        assert len(response.data["results"]) <= 20
+        seen.extend(row["id"] for row in response.data["results"])
+        assert bool(response.data["previous"]) == (page > 1)
+        assert bool(response.data["next"]) == (page < 6)
+    assert len(seen) == len(set(seen)) == 105
+    assert list(VehicleListing.objects.filter(id__in=seen).order_by("price").values_list("id", flat=True)) == seen
+    assert api_client.get(url, {**params, "q": "Other"}).data["results"] == []
+    assert api_client.delete(reverse("catalog:vehicle-listing-detail", kwargs={"pk": seen[-1]})).status_code == 204
+    assert api_client.get(url, {**params, "page": 6}).data["count"] == 104
+    assert api_client.get(reverse("catalog:vehicle-listing-mine-summary")).data["total"] == 105

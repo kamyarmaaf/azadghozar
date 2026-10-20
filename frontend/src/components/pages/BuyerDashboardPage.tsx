@@ -147,9 +147,9 @@ export function BuyerDashboardPage() {
         </div>
 
         {/* Tabs */}
-        <Tabs defaultValue="saved">
+        <Tabs dir="rtl" defaultValue="saved">
           <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="w-full md:w-auto flex">
+            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (

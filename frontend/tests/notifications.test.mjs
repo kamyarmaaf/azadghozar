@@ -7,7 +7,7 @@ import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
 const notice = (id, is_read = false) => ({ id, title: 'Notice ' + id, is_read, created_at: '2026-10-17T00:00:00Z' });
-const page = (results, next = null) => ({ results, next, count: results.length });
+const page = (results, next = null, previous = null) => ({ results, next, previous, count: results.length });
 function deferred() {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
@@ -19,7 +19,7 @@ function store(operations) {
   const code = ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText;
-  vm.runInNewContext(code, { exports, console,
+  vm.runInNewContext(code, { exports, console, Error, AbortController,
     require: (name) => name === '@/lib/operations-api' ? { operations } : require(name),
   });
   return exports.useNotifications;
@@ -40,13 +40,59 @@ test('late notification list and count cannot leak into a new account', async ()
   assert.equal(state.getState().loading, false);
 });
 
-test('notification pagination merges overlapping pages without duplicates', async () => {
+test('notification pages replace rows and expose previous/next', async () => {
   const state = store(async (path) => path.endsWith('page=1')
-    ? page([notice(3), notice(2)], 'page=2') : page([notice(2), notice(1)]));
+    ? page([notice(3), notice(2)], 'page=2') : page([notice(1)], null, 'page=1'));
   await state.getState().load();
-  await state.getState().load(false);
-  assert.deepEqual(Array.from(state.getState().items, (item) => item.id), [3, 2, 1]);
+  assert.equal(state.getState().nextPage, 2);
+  await state.getState().load(2);
+  assert.deepEqual(Array.from(state.getState().items, item => item.id), [1]);
+  assert.equal(state.getState().previousPage, 1);
   assert.equal(state.getState().nextPage, null);
+  await state.getState().load(1);
+  assert.deepEqual(Array.from(state.getState().items, item => item.id), [3, 2]);
+});
+
+test('superseded and closed notification requests are aborted and ignored', async () => {
+  const slow = deferred();
+  const signals = [];
+  const state = store((path, options) => {
+    signals.push(options.signal);
+    return path.endsWith('page=2') ? slow.promise : Promise.resolve(page([notice(4)], 'page=2'));
+  });
+  const second = state.getState().load(2);
+  await state.getState().load(1);
+  assert.equal(signals[0].aborted, true);
+  slow.resolve(page([notice(1)]));
+  await second;
+  assert.equal(state.getState().page, 1);
+  assert.deepEqual(Array.from(state.getState().items, item => item.id), [4]);
+  const pending = deferred();
+  const closed = store(() => pending.promise);
+  const request = closed.getState().load();
+  closed.getState().cancelList();
+  pending.resolve(page([notice(999)]));
+  await request;
+  assert.equal(closed.getState().loading, false);
+  assert.equal(closed.getState().items.length, 0);
+});
+
+test('failed notification page retries itself; disappearing last page falls back', async () => {
+  let fail = true;
+  const state = store(async path => {
+    if (path.endsWith('page=3')) throw Object.assign(new Error('missing page'), { status: 404 });
+    if (fail) throw new Error('temporary outage');
+    return page([notice(2)], null, 'page=1');
+  });
+  await state.getState().load(2);
+  assert.equal(state.getState().page, 2);
+  assert.equal(state.getState().error, 'temporary outage');
+  fail = false;
+  await state.getState().load(state.getState().page);
+  assert.equal(state.getState().error, '');
+  await state.getState().load(3);
+  assert.equal(state.getState().page, 2);
+  assert.deepEqual(Array.from(state.getState().items, item => item.id), [2]);
 });
 
 test('one click marks the shared notice once and refreshes the real counter', async () => {

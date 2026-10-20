@@ -618,3 +618,18 @@ export async function updateVehicleListing(
     body,
   });
 }
+
+export interface ManagedListingSummary {
+  total: number;
+  active: number;
+  pending: number;
+  views: number;
+  average_price: number | null;
+}
+
+export function fetchManagedListingSummary(signal?: AbortSignal): Promise<ManagedListingSummary> {
+  return apiRequest<ManagedListingSummary>('/catalog/listings/mine-summary/', {
+    authenticated: true,
+    signal,
+  });
+}

@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { Fragment, useState, useRef, useEffect, useCallback } from 'react';
 import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
+import { normalizeAuthDigits } from '@/lib/auth-input';
 import { verifyReferralCode as verifyReferralCodeApi } from '@/lib/account-api';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -126,6 +127,7 @@ function OtpInput({ length = 6, onComplete }: { length?: number; onComplete: (co
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
   const handleChange = (index: number, value: string) => {
+    value = normalizeAuthDigits(value);
     if (!/^[\d]*$/.test(value)) return;
     const next = [...digits];
     next[index] = value.slice(-1);
@@ -147,7 +149,7 @@ function OtpInput({ length = 6, onComplete }: { length?: number; onComplete: (co
 
   const handlePaste = (e: React.ClipboardEvent) => {
     e.preventDefault();
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, length);
+    const pasted = normalizeAuthDigits(e.clipboardData.getData('text')).replace(/\D/g, '').slice(0, length);
     if (!pasted) return;
     const next = [...digits];
     for (let i = 0; i < pasted.length; i++) {
@@ -435,7 +437,7 @@ export function RegisterPage() {
           {/* Step indicator */}
           <div className="flex items-center justify-center gap-2 mb-4">
             {[1, 2, 3].map((s) => (
-              <>
+              <Fragment key={s}>
                 {s > 1 && (
                   <div
                     key={`line-${s}`}
@@ -458,7 +460,7 @@ export function RegisterPage() {
                 >
                   {currentStep > s ? <Check className="size-3.5" /> : toPersianNumber(String(s))}
                 </span>
-              </>
+              </Fragment>
             ))}
           </div>
 

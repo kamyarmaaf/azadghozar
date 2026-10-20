@@ -108,6 +108,9 @@ export function AppShell() {
   const protectedPage = isDashboard(currentPage);
   const allowed = dashboardAccess(currentPage, user);
   const PageComponent = pageComponents[currentPage] || HomePage;
+  // OTP verification signs in the new user while this public form is still open.
+  // Preserve its step and account-type choice; private pages remain account-keyed.
+  const pageSessionKey = currentPage === 'register' ? 'signup' : user?.id ?? 'guest';
 
   const content = !isReady || (protectedPage && !hydrated) ? <PageLoading /> : !allowed ? (
     <div className="container mx-auto px-4 py-16 text-center">
@@ -116,7 +119,7 @@ export function AppShell() {
         {user ? 'رفتن به پنل من' : 'ورود به حساب'}
       </Button>
     </div>
-  ) : <PageComponent key={`${currentPage}:${locationVersion}:${user?.id ?? 'guest'}:${JSON.stringify(pageData)}`} />;
+  ) : <PageComponent key={`${currentPage}:${locationVersion}:${pageSessionKey}:${JSON.stringify(pageData)}`} />;
 
   return (
     <div className="flex min-h-screen flex-col bg-background" dir="rtl">

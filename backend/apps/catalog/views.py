@@ -3,6 +3,8 @@ from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import (
+    Avg,
+    Sum,
     Case,
     Count,
     F,
@@ -217,6 +219,27 @@ class VehicleListingViewSet(ModelViewSet):
     pagination_class = CatalogPagination
 
     @staticmethod
+    def _managed_listings(queryset, user):
+        managed_businesses = BusinessMembership.objects.filter(
+            user=user,
+            status=BusinessMembership.Status.ACTIVE,
+            can_manage_listings=True,
+        ).values("business_id")
+        return queryset.filter(Q(owner=user) | Q(business_id__in=managed_businesses))
+
+    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated], url_path="mine-summary")
+    def mine_summary(self, request):
+        # Independent of list filters/pagination; aggregate only, no listing payload.
+        queryset = self._managed_listings(VehicleListing.objects.all(), request.user)
+        return Response(queryset.aggregate(
+            total=Count("pk"),
+            active=Count("pk", filter=Q(status=VehicleListing.Status.ACTIVE)),
+            pending=Count("pk", filter=Q(status=VehicleListing.Status.PENDING)),
+            views=Coalesce(Sum("view_count"), 0),
+            average_price=Avg("price"),
+        ))
+
+    @staticmethod
     def _with_cover_image(queryset):
         first_image = VehicleListingImage.objects.filter(
             listing_id=OuterRef("pk")
@@ -271,14 +294,7 @@ class VehicleListingViewSet(ModelViewSet):
         if mine:
             if not user.is_authenticated:
                 return queryset.none()
-            managed_businesses = BusinessMembership.objects.filter(
-                user=user,
-                status=BusinessMembership.Status.ACTIVE,
-                can_manage_listings=True,
-            ).values("business_id")
-            queryset = queryset.filter(
-                Q(owner=user) | Q(business_id__in=managed_businesses)
-            )
+            queryset = self._managed_listings(queryset, user)
         elif user.is_authenticated and user.is_staff:
             pass
         elif user.is_authenticated:

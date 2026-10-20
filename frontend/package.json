@@ -16,7 +16,11 @@
     "test:browser:panels": "node scripts/browser-panel-flows.mjs",
     "test:browser:content": "node scripts/browser-content-flows.mjs",
     "test:browser:home": "node scripts/browser-home-reference.mjs",
-    "test:browser:header": "node scripts/browser-header.mjs"
+    "test:browser:header": "node scripts/browser-header.mjs",
+    "test:browser:signup": "node scripts/browser-signup-flow.mjs",
+    "test:browser:seller": "node scripts/browser-seller-pagination.mjs",
+    "test:browser:activity": "node scripts/browser-activity-pagination.mjs",
+    "test:browser:broadcasts": "node scripts/browser-broadcasts.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

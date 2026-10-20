@@ -1,13 +1,17 @@
 'use client';
-import { AnalyticsPanel } from '@/components/dashboard/ActivityPanels';
+import { AnalyticsPanel, NotificationPanel } from '@/components/dashboard/ActivityPanels';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
 import {
   deleteVehicleListing,
   fetchVehicleListings,
+  fetchManagedListingSummary,
+  type ManagedListingSummary,
+  type ListingQuery,
+  type ListingStatus,
   listingImageUrl,
   type VehicleListing,
 } from '@/lib/listing-api';
@@ -17,7 +21,8 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
-import { Separator } from '@/components/ui/separator';
+import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
 import {
   Car, Eye, ArrowLeftRight, BarChart3, MessageSquare,
   Settings, Pencil, Trash2, Plus, TrendingUp, DollarSign, UserPlus, Loader2, RefreshCw,
@@ -27,7 +32,6 @@ import { ReferralTab } from '@/components/dashboard/ReferralTab';
 import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
 import { OptimizedImage } from '@/components/ui/optimized-image';
 import { MyServiceRequestsPanel } from '@/components/services/MyServiceRequestsPanel';
-import { ComingSoonNotice } from '@/components/ui/coming-soon';
 import { ListingConversationsPanel } from '@/components/dashboard/ListingConversationsPanel';
 import { VisitRequestsPanel } from '@/components/vehicle/VisitRequestsPanel';
 
@@ -42,45 +46,79 @@ const statusMap: Record<string, { label: string; className: string }> = {
 export function SellerDashboardPage() {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const currentUser = useAuth((state) => state.currentUser);
+  const [activeTab, setActiveTab] = useState('listings');
+  const [query, setQuery] = useState({ page: 1, q: '', status: '', ordering: 'newest' });
+  const [revision, setRevision] = useState(0);
   const [sellerVehicles, setSellerVehicles] = useState<VehicleListing[]>([]);
   const [isLoadingListings, setIsLoadingListings] = useState(true);
   const [listingsError, setListingsError] = useState('');
+  const [hasNext, setHasNext] = useState(false);
+  const [listingCount, setListingCount] = useState(0);
+  const [summary, setSummary] = useState<ManagedListingSummary | null>(null);
+  const [summaryError, setSummaryError] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
-  const loadListings = useCallback(async () => {
-    setIsLoadingListings(true);
-    try {
-      const response = await fetchVehicleListings({ mine: true, authenticated: true, pageSize: 100 });
-      setSellerVehicles(response.results);
-      setListingsError('');
-    } catch (error) {
-      setListingsError(error instanceof Error ? error.message : 'دریافت آگهی‌ها انجام نشد.');
-    } finally {
-      setIsLoadingListings(false);
-    }
-  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setSummaryError('');
+    void fetchManagedListingSummary(controller.signal).then(data => {
+      if (!controller.signal.aborted) setSummary(data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setSummaryError(error instanceof Error ? error.message : 'دریافت آمار انجام نشد.');
+    });
+    return () => controller.abort();
+  }, [revision]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void loadListings(), 0);
-    return () => window.clearTimeout(timer);
-  }, [loadListings]);
+    if (activeTab !== 'listings') return;
+    const controller = new AbortController();
+    setIsLoadingListings(true);
+    setListingsError('');
+    const timer = window.setTimeout(() => {
+      void fetchVehicleListings({
+        mine: true, authenticated: true, pageSize: 20, page: query.page,
+        q: query.q, status: (query.status || undefined) as ListingStatus | undefined,
+        ordering: query.ordering as ListingQuery['ordering'], signal: controller.signal,
+      }).then(response => {
+        if (controller.signal.aborted) return;
+        setSellerVehicles(response.results);
+        setHasNext(Boolean(response.next));
+        setListingCount(response.count);
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404 && query.page > 1) {
+          setQuery(current => ({ ...current, page: current.page - 1 }));
+        } else {
+          setListingsError(error instanceof Error ? error.message : 'دریافت آگهی‌ها انجام نشد.');
+        }
+      }).finally(() => { if (!controller.signal.aborted) setIsLoadingListings(false); });
+    }, query.q ? 300 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [activeTab, query, revision]);
 
-  const listingStats = useMemo(() => ({
-    active: sellerVehicles.filter((item) => item.status === 'active').length,
-    pending: sellerVehicles.filter((item) => item.status === 'pending').length,
-    views: sellerVehicles.reduce((total, item) => total + item.view_count, 0),
-    averagePrice: (() => {
-      const priced = sellerVehicles.filter((item) => item.price !== null);
-      return priced.length ? Math.round(priced.reduce((total, item) => total + (item.price || 0), 0) / priced.length) : 0;
-    })(),
-  }), [sellerVehicles]);
+  const updateFilter = (key: 'q' | 'status' | 'ordering', value: string) => {
+    setIsLoadingListings(true);
+    setSellerVehicles([]);
+    setQuery(current => ({ ...current, [key]: value, page: 1 }));
+  };
+  const changePage = (page: number) => {
+    setIsLoadingListings(true);
+    setSellerVehicles([]);
+    setQuery(current => ({ ...current, page }));
+  };
+  const statValue = (value: number | undefined) => value === undefined ? '—' : toPersianNumber(value);
 
   const handleDelete = async (listing: VehicleListing) => {
     if (!window.confirm(`آگهی «${listing.brand_name} ${listing.model_name}» حذف شود؟`)) return;
     setDeletingId(listing.id);
     try {
       await deleteVehicleListing(listing.id);
-      setSellerVehicles((items) => items.filter((item) => item.id !== listing.id));
+      setSellerVehicles([]);
+      setIsLoadingListings(true);
+      if (sellerVehicles.length === 1 && query.page > 1) {
+        setQuery(current => ({ ...current, page: current.page - 1 }));
+      }
+      setRevision(value => value + 1);
     } catch (error) {
       setListingsError(error instanceof Error ? error.message : 'حذف آگهی انجام نشد.');
     } finally {
@@ -89,10 +127,10 @@ export function SellerDashboardPage() {
   };
 
   const stats = [
-    { label: 'آگهی فعال در این صفحه', value: toPersianNumber(listingStats.active), icon: Car, color: 'text-emerald-600 bg-emerald-50' },
-    { label: 'در انتظار تأیید در این صفحه', value: toPersianNumber(listingStats.pending), icon: RefreshCw, color: 'text-amber-600 bg-amber-50' },
-    { label: 'بازدید آگهی‌های این صفحه', value: toPersianNumber(listingStats.views), icon: Eye, color: 'text-gold-dark bg-gold/10' },
-    { label: 'آگهی‌های بارگیری‌شده', value: toPersianNumber(sellerVehicles.length), icon: ArrowLeftRight, color: 'text-violet-600 bg-violet-50' },
+    { label: 'کل آگهی‌های فعال', value: statValue(summary?.active), icon: Car, color: 'text-emerald-600 bg-emerald-50' },
+    { label: 'کل آگهی‌های در انتظار تأیید', value: statValue(summary?.pending), icon: RefreshCw, color: 'text-amber-600 bg-amber-50' },
+    { label: 'بازدید کل آگهی‌ها', value: statValue(summary?.views), icon: Eye, color: 'text-gold-dark bg-gold/10' },
+    { label: 'کل آگهی‌های قابل‌مدیریت', value: statValue(summary?.total), icon: ArrowLeftRight, color: 'text-violet-600 bg-violet-50' },
   ];
 
   const tabs = [
@@ -109,7 +147,7 @@ export function SellerDashboardPage() {
     <div className="py-8 px-4">
       <div className="max-w-7xl mx-auto">
         {/* Top Bar */}
-        <div className="flex items-center justify-between mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div className="flex items-center gap-4">
             <Avatar className="size-11">
               {currentUser?.profilePhoto && <AvatarImage src={currentUser.profilePhoto} alt="عکس پروفایل" className="object-cover" />}
@@ -120,10 +158,11 @@ export function SellerDashboardPage() {
               <p className="text-sm text-muted-foreground">{currentUser?.name || 'فروشنده آزادگذر'}</p>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-2"><NotificationPanel />
           <Button onClick={() => navigateTo('sell')} className="gap-2">
             <Plus className="size-4" />
             ثبت آگهی جدید
-          </Button>
+          </Button></div>
         </div>
 
         {/* Stats Row */}
@@ -147,9 +186,10 @@ export function SellerDashboardPage() {
         </div>
 
         {/* Tabs */}
-        <Tabs defaultValue="listings">
+        {summaryError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-red-700"><span>{summaryError}</span><Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}>دریافت دوباره آمار</Button></div>}
+        <Tabs dir="rtl" value={activeTab} onValueChange={setActiveTab}>
           <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="w-full md:w-auto flex">
+            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
               {tabs.map((tab) => {
                 const Icon = tab.icon;
                 return (
@@ -165,7 +205,16 @@ export function SellerDashboardPage() {
 
           {/* My Listings Tab */}
           <TabsContent value="listings" className="mt-6">
-            <p role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">در این پنل فعلاً حداکثر ۱۰۰ آگهی بارگیری می‌شود؛ نمایش همه آگهی‌ها با صفحه‌بندی هنوز در دست توسعه است.</p>
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+              <Input aria-label="جستجو در آگهی‌های من" placeholder="جستجوی برند، مدل یا شهر" value={query.q} disabled={deletingId !== null} onChange={event => updateFilter('q', event.target.value)} className="sm:max-w-sm" />
+              <select aria-label="وضعیت آگهی" value={query.status} disabled={deletingId !== null} onChange={event => updateFilter('status', event.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm">
+                <option value="">همه وضعیت‌ها</option>
+                {Object.entries(statusMap).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
+              </select>
+              <select aria-label="مرتب‌سازی آگهی‌ها" value={query.ordering} disabled={deletingId !== null} onChange={event => updateFilter('ordering', event.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm">
+                <option value="newest">جدیدترین</option><option value="cheapest">ارزان‌ترین</option><option value="priciest">گران‌ترین</option><option value="lowest-mileage">کمترین کارکرد</option>
+              </select>
+            </div>
             <Card>
               <CardContent className="p-0">
                 <Table>
@@ -181,8 +230,8 @@ export function SellerDashboardPage() {
                   </TableHeader>
                   <TableBody>
                     {isLoadingListings && <TableRow><TableCell colSpan={6}><div className="flex items-center justify-center gap-2 py-8 text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت آگهی‌ها...</div></TableCell></TableRow>}
-                    {!isLoadingListings && sellerVehicles.length === 0 && <TableRow><TableCell colSpan={6}><div className="py-8 text-center text-sm text-muted-foreground">هنوز آگهی‌ای ثبت نکرده‌اید.</div></TableCell></TableRow>}
-                    {sellerVehicles.map((v) => {
+                    {!isLoadingListings && !listingsError && sellerVehicles.length === 0 && <TableRow><TableCell colSpan={6}><div className="py-8 text-center text-sm text-muted-foreground">آگهی‌ای مطابق این فیلترها پیدا نشد.</div></TableCell></TableRow>}
+                    {!isLoadingListings && !listingsError && sellerVehicles.map((v) => {
                       const status = statusMap[v.status];
                       return (
                         <TableRow key={v.id}>
@@ -224,7 +273,7 @@ export function SellerDashboardPage() {
                               >
                                 <Pencil className="size-4" />
                               </Button>
-                              <Button variant="ghost" size="icon" className="size-8 text-danger" disabled={deletingId === v.id} onClick={() => void handleDelete(v)}>
+                              <Button variant="ghost" size="icon" className="size-8 text-danger" aria-label={`حذف آگهی ${v.brand_name} ${v.model_name}`} disabled={deletingId !== null} onClick={() => void handleDelete(v)}>
                                 {deletingId === v.id ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                               </Button>
                             </div>
@@ -236,7 +285,14 @@ export function SellerDashboardPage() {
                 </Table>
               </CardContent>
             </Card>
-            {listingsError && <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><span>{listingsError}</span><Button size="sm" variant="outline" onClick={() => void loadListings()}>تلاش دوباره</Button></div>}
+            {listingsError && <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><span>{listingsError}</span><Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>تلاش دوباره</Button></div>}
+            <nav aria-label="صفحه‌بندی آگهی‌های من" className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground" aria-live="polite">صفحه {toPersianNumber(query.page)}{!isLoadingListings && !listingsError ? ` · ${toPersianNumber(listingCount)} آگهی` : ''}</p>
+              <div className="flex gap-2">
+                <Button variant="outline" disabled={isLoadingListings || deletingId !== null || query.page === 1} onClick={() => changePage(query.page - 1)}>قبلی</Button>
+                <Button variant="outline" disabled={isLoadingListings || deletingId !== null || !!listingsError || !hasNext} onClick={() => changePage(query.page + 1)}>بعدی</Button>
+              </div>
+            </nav>
           </TabsContent>
 
           {/* Inspections Tab */}
@@ -256,21 +312,21 @@ export function SellerDashboardPage() {
               <Card className="hover-lift shadow-card">
                 <CardContent className="p-5">
                   <div className="flex items-center justify-between mb-3">
-                    <p className="text-sm text-muted-foreground">میانگین قیمت آگهی‌های بارگیری‌شده</p>
+                    <p className="text-sm text-muted-foreground">میانگین قیمت کل آگهی‌ها</p>
                     <DollarSign className="size-5 text-emerald-600" />
                   </div>
-                  <p className="text-xl font-bold">{listingStats.averagePrice ? formatPrice(listingStats.averagePrice) : 'بدون داده'}</p>
-                  <p className="text-xs text-muted-foreground mt-1">بر اساس آگهی‌های بارگیری‌شده</p>
+                  <p className="text-xl font-bold">{summary?.average_price != null ? formatPrice(Math.round(summary.average_price)) : 'بدون داده'}</p>
+                  <p className="text-xs text-muted-foreground mt-1">بر اساس همه آگهی‌های قیمت‌دار قابل‌مدیریت</p>
                 </CardContent>
               </Card>
               <Card className="hover-lift shadow-card">
                 <CardContent className="p-5">
                   <div className="flex items-center justify-between mb-3">
-                    <p className="text-sm text-muted-foreground">آگهی‌های فعال این صفحه</p>
+                    <p className="text-sm text-muted-foreground">کل آگهی‌های فعال</p>
                     <Car className="size-5 text-violet-600" />
                   </div>
-                  <p className="text-3xl font-bold">{toPersianNumber(listingStats.active)}</p>
-                  <p className="text-xs text-muted-foreground mt-1">از {toPersianNumber(sellerVehicles.length)} آگهی بارگیری‌شده</p>
+                  <p className="text-3xl font-bold">{statValue(summary?.active)}</p>
+                  <p className="text-xs text-muted-foreground mt-1">از {statValue(summary?.total)} آگهی قابل‌مدیریت</p>
                 </CardContent>
               </Card>
             </div>

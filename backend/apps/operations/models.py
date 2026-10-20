@@ -15,7 +15,31 @@ class ListingActivity(models.Model):
         indexes = [models.Index(fields=["listing", "created_at"]), models.Index(fields=["user", "-created_at"])]
 
 
+class NotificationBroadcast(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "در صف"
+        SENDING = "sending", "در حال ارسال"
+        COMPLETED = "completed", "تکمیل شده"
+        FAILED = "failed", "نیازمند تلاش مجدد"
+
+    request_key = models.UUIDField(unique=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    title = models.CharField(max_length=250)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED)
+    upper_user_id = models.PositiveBigIntegerField(default=0)
+    last_user_id = models.PositiveBigIntegerField(default=0)
+    audience_count = models.PositiveBigIntegerField(default=0)
+    delivered_count = models.PositiveBigIntegerField(default=0)
+    last_error = models.CharField(max_length=250, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
 class Notification(models.Model):
+    broadcast = models.ForeignKey(NotificationBroadcast, null=True, blank=True, on_delete=models.SET_NULL)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     title = models.CharField(max_length=250)
     is_read = models.BooleanField(default=False)
@@ -23,6 +47,7 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ["-id"]
+        constraints = [models.UniqueConstraint(fields=["broadcast", "user"], name="notice_broadcast_user_unique")]
         indexes = [models.Index(fields=["user", "-id"])]
 
 
