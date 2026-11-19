@@ -947,7 +947,8 @@ def test_public_listing_summary_has_bounded_payload_and_queries(
             mime_type="image/webp",
         )
 
-    with django_assert_num_queries(2):
+    # Count + selected page + covers for that page only; no per-row queries.
+    with django_assert_num_queries(3):
         response = api_client.get(
             reverse("catalog:vehicle-listing-list"),
             {"summary": "true", "page_size": 5},
@@ -1312,3 +1313,25 @@ def test_mine_pagination_filters_and_deletion_past_one_hundred(api_client, buyer
     assert api_client.delete(reverse("catalog:vehicle-listing-detail", kwargs={"pk": seen[-1]})).status_code == 204
     assert api_client.get(url, {**params, "page": 6}).data["count"] == 104
     assert api_client.get(reverse("catalog:vehicle-listing-mine-summary")).data["total"] == 105
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_summary_deep_pages_resolve_only_visible_covers(api_client, buyer_user, django_assert_num_queries):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    listings = [create_active_listing(buyer_user, model_name=f"Deep {i}") for i in range(65)]
+    visible = listings[-41]
+    VehicleListingImage.objects.create(listing=visible, file="listings/deep/later.webp", sort_order=1, file_size=1, mime_type="image/webp")
+    VehicleListingImage.objects.create(listing=visible, file="listings/deep/first.webp", sort_order=0, file_size=1, mime_type="image/webp")
+    with CaptureQueriesContext(connection) as queries:
+        response = api_client.get(reverse("catalog:vehicle-listing-list"), {"summary": "true", "page_size": 20, "page": 3})
+    assert response.status_code == 200
+    assert len(response.data["results"]) == 20 and response.data["count"] == 65
+    assert response.data["next"] and response.data["previous"]
+    assert len(queries) == 3  # Count, visible records, visible covers; independent of page depth.
+    offset_sql = next(item["sql"] for item in queries if "OFFSET 40" in item["sql"])
+    assert "catalog_vehiclelistingimage" not in offset_sql
+    row = next(item for item in response.data["results"] if item["id"] == visible.pk)
+    assert row["cover_image"].endswith("first.webp")
+    assert "description" not in row

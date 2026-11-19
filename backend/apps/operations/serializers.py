@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from urllib.parse import urlsplit
 from apps.content.models import Article, EducationalVideo, FrequentlyAskedQuestion
 from apps.catalog.models import VehicleListing
 from .models import HomepageBanner, Notification, NotificationBroadcast, OrganizationCase, OrganizationPermit, SiteSettings
@@ -7,7 +8,7 @@ from .models import HomepageBanner, Notification, NotificationBroadcast, Organiz
 class UploadValidationMixin:
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        for key in ("image", "thumbnail", "cover_image", "video"):
+        for key in ("image", "thumbnail", "cover_image", "social_image", "video"):
             upload = attrs.get(key)
             if upload and upload.size > (150 if key == "video" else 10) * 1024 * 1024:
                 raise serializers.ValidationError({key: "حجم فایل بیش از حد مجاز است."})
@@ -23,16 +24,28 @@ class UploadValidationMixin:
         return attrs
 
 
-class ArticleEditor(UploadValidationMixin, serializers.ModelSerializer):
+SEO_FIELDS = ('meta_title', 'meta_description', 'canonical_url', 'image_alt', 'robots_noindex', 'robots_nofollow', 'og_title', 'og_description', 'social_image')
+
+
+class SeoEditorMixin:
+    def validate_canonical_url(self, value):
+        if value:
+            url = urlsplit(value)
+            if url.scheme not in ('http', 'https') or not url.netloc or url.username or url.password or url.fragment:
+                raise serializers.ValidationError('آدرس کامل HTTP یا HTTPS بدون رمز، نام کاربری و بخش # وارد کنید.')
+        return value
+
+
+class ArticleEditor(SeoEditorMixin, UploadValidationMixin, serializers.ModelSerializer):
     class Meta:
         model = Article
-        fields = ("id", "title", "slug", "summary", "content", "category", "author", "read_time", "cover_image", "meta_title", "meta_description", "is_published", "sort_order")
+        fields = ("id", "title", "slug", "summary", "content", "category", "author", "read_time", "cover_image", *SEO_FIELDS, "is_published", "sort_order")
 
 
-class VideoEditor(UploadValidationMixin, serializers.ModelSerializer):
+class VideoEditor(SeoEditorMixin, UploadValidationMixin, serializers.ModelSerializer):
     class Meta:
         model = EducationalVideo
-        fields = ("id", "title", "slug", "description", "content", "category", "author", "duration", "thumbnail", "video", "is_published", "sort_order")
+        fields = ("id", "title", "slug", "description", "content", "category", "author", "duration", "thumbnail", "video", *SEO_FIELDS, "is_published", "sort_order")
 
 
 class FAQEditor(serializers.ModelSerializer):
@@ -42,9 +55,29 @@ class FAQEditor(serializers.ModelSerializer):
 
 
 class BannerEditor(UploadValidationMixin, serializers.ModelSerializer):
+    remove_video = serializers.BooleanField(write_only=True, required=False, default=False)
+
     class Meta:
         model = HomepageBanner
-        fields = ("id", "title", "image", "target_path", "is_published", "sort_order")
+        fields = ("id", "title", "image", "image_alt", "video", "remove_video", "target_path", "is_published", "sort_order")
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        remove_video = attrs.pop("remove_video", False)
+        if remove_video and attrs.get("video"):
+            raise serializers.ValidationError({"video": "برای جایگزینی ویدیو، گزینهٔ حذف ویدیوی قبلی را خاموش کنید."})
+        if remove_video:
+            attrs["video"] = ""
+        image = attrs.get("image", getattr(self.instance, "image", None))
+        video = attrs.get("video", getattr(self.instance, "video", None))
+        if not image and not video:
+            raise serializers.ValidationError({"image": "برای اسلاید، عکس یا ویدیو انتخاب کنید."})
+        return attrs
+
+    def validate_video(self, upload):
+        if upload.size > 25 * 1024 * 1024:
+            raise serializers.ValidationError("حجم ویدیوی اسلاید نباید بیشتر از ۲۵ مگابایت باشد.")
+        return upload
 
     def validate_target_path(self, value):
         if not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
@@ -55,14 +88,41 @@ class BannerEditor(UploadValidationMixin, serializers.ModelSerializer):
 class SettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = SiteSettings
-        fields = ("site_name", "support_phone", "support_email", "announcement", "newsletter_enabled", "referral_inviter_points", "referral_invitee_points")
+        fields = (
+            "site_name", "support_phone", "support_email", "announcement", "newsletter_enabled",
+            "referral_inviter_points", "referral_invitee_points", "profile_completion_points",
+            "auction_purchase_points", "auction_sale_points",
+        )
 
 
 class NotificationSerializer(serializers.ModelSerializer):
+    listing_id = serializers.SerializerMethodField()
+
+    def get_listing_id(self, obj):
+        publication = obj.listing_publication
+        return publication.listing_id if publication and publication.listing.status == 'active' else None
+
     class Meta:
         model = Notification
-        fields = ("id", "title", "is_read", "created_at")
-        read_only_fields = ("id", "title", "created_at")
+        fields = ("id", "title", "is_read", "created_at", "auction_id", 'listing_id')
+        read_only_fields = ("id", "title", "created_at", "auction_id")
+
+
+class NotificationDetailSerializer(NotificationSerializer):
+    service_request = serializers.SerializerMethodField()
+
+    class Meta(NotificationSerializer.Meta):
+        fields = (*NotificationSerializer.Meta.fields, "body", "service_request")
+        read_only_fields = fields
+
+    def get_service_request(self, obj):
+        if not obj.service_event_id:
+            return None
+        item = obj.service_event.service_request
+        if item.requester_id != obj.user_id:
+            return None
+        from apps.service_requests.serializers import ServiceRequestSerializer
+        return ServiceRequestSerializer(item).data
 
 
 class CaseSerializer(serializers.ModelSerializer):
@@ -72,6 +132,14 @@ class CaseSerializer(serializers.ModelSerializer):
         model = OrganizationCase
         fields = ("id", "listing", "subject", "description", "status", "response", "created_at", "updated_at")
         read_only_fields = ("status", "response", "created_at", "updated_at")
+
+
+class CaseReviewerListSerializer(CaseSerializer):
+    requester_id = serializers.IntegerField(read_only=True)
+    requester_name = serializers.CharField(source="requester.get_full_name", read_only=True)
+
+    class Meta(CaseSerializer.Meta):
+        fields = (*CaseSerializer.Meta.fields, "requester_id", "requester_name")
 
 
 class CaseReviewSerializer(serializers.ModelSerializer):

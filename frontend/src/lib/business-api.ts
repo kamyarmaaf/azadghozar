@@ -147,10 +147,10 @@ export async function fetchBusinessListings(
   return apiRequest<CursorPage<PublicListingSummary>>(path);
 }
 
-export async function fetchBusinessDashboard(): Promise<BusinessDashboard> {
+export async function fetchBusinessDashboard(signal?: AbortSignal): Promise<BusinessDashboard> {
   const response = await apiRequest<BusinessDashboard>(
     '/businesses/me/dashboard/',
-    { authenticated: true },
+    { authenticated: true, signal },
   );
   return { ...response, business: normalizeBusiness(response.business) };
 }

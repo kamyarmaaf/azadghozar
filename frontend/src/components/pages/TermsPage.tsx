@@ -5,6 +5,7 @@ import {
   FileText, ShieldCheck, Users, Car, Scale, CreditCard, AlertTriangle,
   ChevronDown, Ban, Clock, MessageSquare, CheckCircle2,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useNavigation } from '@/stores/navigation';
 import { Card } from '@/components/ui/card';
 import {
@@ -16,7 +17,7 @@ import { cn } from '@/lib/utils';
 interface TermSection {
   id: string;
   title: string;
-  icon: React.ElementType;
+  icon: LucideIcon;
   content: React.ReactNode;
 }
 

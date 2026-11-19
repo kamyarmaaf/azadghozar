@@ -1,7 +1,10 @@
 from datetime import date, datetime, time, timedelta
+import re
+from uuid import UUID
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import CharField, Q
+from django.db.models.functions import Cast
 from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, ValidationError
@@ -29,6 +32,8 @@ from apps.service_requests.serializers import (
     ListingVisitRequestSerializer,
     ServiceRequestCreateSerializer,
     ServiceRequestSerializer,
+    ServiceRequestTrackingInputSerializer,
+    ServiceRequestTrackingSerializer,
 )
 
 
@@ -53,6 +58,28 @@ class ServiceRequestCreateView(generics.CreateAPIView):
         instance = serializer.save(requester=requester)
         output = ServiceRequestSerializer(instance)
         return Response(output.data, status=status.HTTP_201_CREATED)
+
+
+def filter_by_tracking_code(queryset, code):
+    if isinstance(code, UUID):
+        return queryset.filter(public_id=code)
+    return queryset.alias(tracking_code=Cast("public_id", CharField())).filter(tracking_code__startswith=code)
+
+
+class ServiceRequestTrackingView(APIView):
+    permission_classes = (AllowAny,)
+    throttle_classes = (ScopedRateThrottle,)
+    throttle_scope = "service_request_track"
+
+    def post(self, request):
+        form = ServiceRequestTrackingInputSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        queryset = ServiceRequest.objects.filter(contact_phone=data["contact_phone"])
+        candidates = list(filter_by_tracking_code(queryset, data["tracking_code"]).order_by("pk")[:2])
+        if len(candidates) != 1:
+            raise NotFound("درخواست پیدا نشد. کد کامل و شمارهٔ ثبت‌شده را بررسی کنید.")
+        return Response(ServiceRequestTrackingSerializer(candidates[0]).data, headers={"Cache-Control": "no-store"})
 
 
 class MyServiceRequestListView(generics.ListAPIView):
@@ -88,6 +115,12 @@ class AdminServiceRequestListView(generics.ListAPIView):
             queryset = queryset.filter(priority=priority)
         query = self.request.query_params.get("q", "").strip()[:100]
         if query:
+            try:
+                tracking_code = UUID(query)
+            except ValueError:
+                tracking_code = query.lower() if re.fullmatch(r"[0-9a-fA-F]{8}", query) else None
+            if tracking_code is not None:
+                return filter_by_tracking_code(queryset, tracking_code).order_by("-created_at", "-id")
             try:
                 phone_number = normalize_phone_number(query)
             except ValidationError:

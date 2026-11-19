@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useAuth } from '@/stores/auth';
+import { useAuth, subscribeAuthSessionChanges } from '@/stores/auth';
 import { dashboardAccess, isDashboard } from '@/lib/dashboard-access';
+import { ContentSeoHead } from '@/components/ContentSeoHead';
 import { Button } from '@/components/ui/button';
 import dynamic from 'next/dynamic';
 import { Loader2 } from 'lucide-react';
@@ -12,9 +13,10 @@ import { Footer } from '@/components/layout/Footer';
 import { FloatingButtons } from '@/components/layout/FloatingButtons';
 
 function PageLoading() {
-  return <div role="status" className="flex min-h-[55vh] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال بارگذاری صفحه...</div>;
+  return <div role="status" className="flex min-h-[100svh] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال بارگذاری صفحه...</div>;
 }
 
+const NewsletterUnsubscribePage = dynamic(() => import('@/components/pages/NewsletterUnsubscribePage').then(m => m.NewsletterUnsubscribePage), { loading: PageLoading });
 const HomePage = dynamic(() => import('@/components/home/HomePage').then((module) => module.HomePage), { loading: PageLoading });
 const BuyPage = dynamic(() => import('@/components/pages/BuyPage').then((module) => module.BuyPage), { loading: PageLoading });
 const SellPage = dynamic(() => import('@/components/pages/SellPage').then((module) => module.SellPage), { loading: PageLoading });
@@ -47,13 +49,21 @@ const BlogPage = dynamic(() => import('@/components/pages/BlogPage').then((modul
 const ArticleDetailPage = dynamic(() => import('@/components/pages/ArticleDetailPage').then((module) => module.ArticleDetailPage), { loading: PageLoading });
 const AboutPage = dynamic(() => import('@/components/pages/AboutPage').then((module) => module.AboutPage), { loading: PageLoading });
 const ContactPage = dynamic(() => import('@/components/pages/ContactPage').then((module) => module.ContactPage), { loading: PageLoading });
+const SmartIdDashboardPage = dynamic(() => import('@/components/pages/SmartIdDashboardPage').then(m => m.SmartIdDashboardPage), { loading: PageLoading });
 const OrganizationPanel = dynamic(() => import('@/components/dashboard/OrganizationPanel').then(m => m.OrganizationPanel), { loading: PageLoading });
-const ComingSoonPage = dynamic(() => import('@/components/ui/coming-soon').then((module) => module.ComingSoonPage), { loading: PageLoading });
+const AuctionPage = dynamic(() => import('@/components/pages/AuctionPage').then((module) => module.AuctionPage), { loading: PageLoading });
+const WalletPage = dynamic(() => import('@/components/pages/WalletPage').then((module) => module.WalletPage), { loading: PageLoading });
+const ListingAlertsPage = dynamic(() => import('@/components/pages/ListingAlertsPage').then(module => module.ListingAlertsPage), { loading: PageLoading });
+const AuctionDetailPage = dynamic(() => import('@/components/pages/AuctionDetailPage').then((module) => module.AuctionDetailPage), { loading: PageLoading });
+const AuctionProfilePage = dynamic(() => import('@/components/pages/AuctionProfilePage').then((module) => module.AuctionProfilePage), { loading: PageLoading });
+const TariffsPage = dynamic(() => import('@/components/pages/TariffsPage').then((module) => module.TariffsPage), { loading: PageLoading });
+const SmartVehicleIDPage = dynamic(() => import('@/components/pages/SmartVehicleIDPage').then((module) => module.SmartVehicleIDPage), { loading: PageLoading });
 const TermsPage = dynamic(() => import('@/components/pages/TermsPage').then((module) => module.TermsPage), { loading: PageLoading });
 const PrivacyPage = dynamic(() => import('@/components/pages/PrivacyPage').then((module) => module.PrivacyPage), { loading: PageLoading });
 
 const pageComponents: Record<PageId, React.ComponentType> = {
   home: HomePage,
+  'newsletter-unsubscribe': NewsletterUnsubscribePage,
   buy: BuyPage,
   sell: SellPage,
   'post-listing': SellPage,
@@ -61,6 +71,12 @@ const pageComponents: Record<PageId, React.ComponentType> = {
   comparison: ComparisonPage,
   'instant-sale': InstantSalePage,
   'special-sale': SpecialSalePage,
+  auction: AuctionPage,
+  wallet: WalletPage,
+  'listing-alerts': ListingAlertsPage,
+  'auction-detail': AuctionDetailPage,
+  'auction-profile': AuctionProfilePage,
+  'auction-detail-preview': AuctionDetailPage,
   favorites: FavoritesPage,
   brands: BrandsPage,
   'brand-detail': BrandDetailPage,
@@ -90,9 +106,10 @@ const pageComponents: Record<PageId, React.ComponentType> = {
   'agency-dashboard': AgencyDashboardPage,
   'expert-dashboard': ExpertDashboardPage,
   'admin-dashboard': AdminDashboardPage,
-  tariffs: ComingSoonPage,
+  'smart-id-dashboard': SmartIdDashboardPage,
+  tariffs: TariffsPage,
   'org-panel': OrganizationPanel,
-  'smart-id': ComingSoonPage,
+  'smart-id': SmartVehicleIDPage,
   terms: TermsPage,
   privacy: PrivacyPage,
 };
@@ -101,12 +118,15 @@ export function AppShell() {
   const { currentPage, pageData, isReady, locationVersion } = useNavigation();
 
   useEffect(() => initRouter(), []);
+  useEffect(() => subscribeAuthSessionChanges(), []);
 
   const user = useAuth((state) => state.currentUser);
   const hydrated = useAuth((state) => state._hasHydrated);
   const navigateTo = useNavigation((state) => state.navigateTo);
   const protectedPage = isDashboard(currentPage);
   const allowed = dashboardAccess(currentPage, user);
+  const buyerMobileNavigation = currentPage === 'buyer-dashboard' && hydrated && allowed;
+  const vehicleDetails = currentPage === 'vehicle-details';
   const PageComponent = pageComponents[currentPage] || HomePage;
   // OTP verification signs in the new user while this public form is still open.
   // Preserve its step and account-type choice; private pages remain account-keyed.
@@ -119,14 +139,18 @@ export function AppShell() {
         {user ? 'رفتن به پنل من' : 'ورود به حساب'}
       </Button>
     </div>
-  ) : <PageComponent key={`${currentPage}:${locationVersion}:${pageSessionKey}:${JSON.stringify(pageData)}`} />;
+  ) : <PageComponent key={protectedPage ? `${currentPage}:${pageSessionKey}` : `${currentPage}:${locationVersion}:${pageSessionKey}:${JSON.stringify(pageData)}`} />;
+
+  if (currentPage === 'newsletter-unsubscribe') return content;
+  if (currentPage === 'admin-dashboard' && allowed) return <main dir="rtl"><ContentSeoHead />{content}</main>;
 
   return (
-    <div className="flex min-h-screen flex-col bg-background" dir="rtl">
+    <div className={`flex min-h-screen flex-col bg-background ${buyerMobileNavigation || vehicleDetails ? 'max-md:pb-[calc(4.5rem+env(safe-area-inset-bottom))]' : ''}`} dir="rtl">
+      <ContentSeoHead />
       <Header />
       <main className="flex-1">{content}</main>
-      <Footer />
-      <FloatingButtons />
+      {!vehicleDetails && <Footer />}
+      <FloatingButtons aboveMobileNavigation={currentPage === 'auction' || buyerMobileNavigation || vehicleDetails} />
     </div>
   );
 }

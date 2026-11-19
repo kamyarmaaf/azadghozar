@@ -47,20 +47,21 @@ export interface Paginated<T> {
   results: T[];
 }
 
-export function openListingConversation(listingId: number) {
+export function openListingConversation(listingId: number, signal?: AbortSignal) {
   return apiRequest<ListingConversation>('/catalog/conversations/', {
     method: 'POST',
     authenticated: true,
     body: JSON.stringify({ listing_id: listingId }),
+    signal,
   });
 }
 
-export function fetchListingConversations(page = 1) {
-  return apiRequest<Paginated<ListingConversation>>(`/catalog/conversations/?page=${page}`, { authenticated: true });
+export function fetchListingConversations(page = 1, signal?: AbortSignal, pageSize = 20) {
+  return apiRequest<Paginated<ListingConversation>>(`/catalog/conversations/?page=${page}&page_size=${pageSize}`, { authenticated: true, signal });
 }
 
-export function fetchListingMessages(conversationId: number, page = 1) {
-  return apiRequest<Paginated<ListingMessage>>(`/catalog/conversations/${conversationId}/messages/?page=${page}`, { authenticated: true });
+export function fetchListingMessages(conversationId: number, page = 1, signal?: AbortSignal) {
+  return apiRequest<Paginated<ListingMessage>>(`/catalog/conversations/${conversationId}/messages/?page=${page}&page_size=50`, { authenticated: true, signal });
 }
 
 export function sendListingMessage(conversationId: number, text: string, clientMessageId: string) {
@@ -71,9 +72,9 @@ export function sendListingMessage(conversationId: number, text: string, clientM
   });
 }
 
-export function markListingMessagesRead(conversationId: number, upToMessageId: number) {
+export function markListingMessagesRead(conversationId: number, upToMessageId: number, signal?: AbortSignal) {
   return apiRequest<{ read_at: string; up_to_message_id: number }>(`/catalog/conversations/${conversationId}/read/`, {
-    method: 'POST', authenticated: true,
+    method: 'POST', authenticated: true, signal,
     body: JSON.stringify({ up_to_message_id: upToMessageId }),
   });
 }

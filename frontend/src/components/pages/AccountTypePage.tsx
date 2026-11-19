@@ -6,11 +6,12 @@ import { cn } from '@/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ShoppingBag, Store, Building2, ChevronLeft, Crown } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type { RegistrationAccountType } from '@/lib/business-registration';
 
 const accountTypes: Array<{
   id: RegistrationAccountType;
-  icon: React.ElementType;
+  icon: LucideIcon;
   title: string;
   subtitle: string;
   description: string;

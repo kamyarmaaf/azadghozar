@@ -37,7 +37,8 @@ export function ReferralTab() {
     return () => window.clearTimeout(timer);
   }, [copied]);
   if (!currentUser) return null;
-  const link = `${typeof window !== 'undefined' ? window.location.origin : ''}${buildPageUrl('register', { referralCode: currentUser.referralCode })}`;
+  const referralCode = dataUserId === userId ? data?.referral_code ?? '' : '';
+  const link = referralCode ? `${typeof window !== 'undefined' ? window.location.origin : ''}${buildPageUrl('register', { referralCode })}` : '';
   async function copy(value: string, label: string) {
     try { await navigator.clipboard.writeText(value); setCopied(label); setCopyError(''); }
     catch { setCopyError('کپی خودکار ممکن نشد؛ کد دعوت را به‌صورت دستی کپی کنید.'); }
@@ -52,11 +53,11 @@ export function ReferralTab() {
       <CardContent className="bg-brand px-5 py-8 text-center text-white space-y-5">
         <h2 className="font-bold text-lg">دوستانتان را به آزادگذر دعوت کنید</h2>
         <p className="text-sm leading-7 text-white/80">کد اختصاصی شما برای ثبت‌نام دوستانتان</p>
-        <p dir="ltr" className="select-all text-3xl font-bold tracking-widest break-all">{currentUser.referralCode}</p>
+        {referralCode && <p dir="ltr" className="select-all text-3xl font-bold tracking-widest break-all">{referralCode}</p>}
         <div className="flex flex-wrap justify-center gap-2">
-          <Button variant="outline" className="text-brand" onClick={() => void copy(currentUser.referralCode, 'code')}>{copied === 'code' ? <Check size={16} /> : <Copy size={16} />}کپی کد</Button>
-          <Button variant="outline" className="text-brand" onClick={() => void copy(link, 'link')}>{copied === 'link' ? 'لینک کپی شد' : 'کپی لینک دعوت'}</Button>
-          <Button variant="outline" className="text-brand" onClick={() => void share()}><Share2 size={16} />اشتراک‌گذاری</Button>
+          <Button variant="outline" className="text-brand" disabled={!referralCode} onClick={() => void copy(referralCode, 'code')}>{copied === 'code' ? <Check size={16} /> : <Copy size={16} />}کپی کد</Button>
+          <Button variant="outline" className="text-brand" disabled={!link} onClick={() => void copy(link, 'link')}>{copied === 'link' ? 'لینک کپی شد' : 'کپی لینک دعوت'}</Button>
+          <Button variant="outline" className="text-brand" disabled={!link} onClick={() => void share()}><Share2 size={16} />اشتراک‌گذاری</Button>
         </div>
         {copyError && <p role="alert" className="text-sm">{copyError}</p>}
       </CardContent>
@@ -68,9 +69,20 @@ export function ReferralTab() {
         <Card><CardContent className="p-5 flex items-center gap-4"><Star className="text-gold" /><div><p className="text-2xl font-bold">{toPersianNumber(data.balance)}</p><p className="text-sm text-muted-foreground">موجودی امتیاز</p></div></CardContent></Card>
         <Card><CardContent className="p-5 flex items-center gap-4"><Users className="text-brand" /><div><p className="text-2xl font-bold">{toPersianNumber(data.referral_count)}</p><p className="text-sm text-muted-foreground">دعوت موفق</p></div></CardContent></Card>
       </div>
-      <Card><CardHeader><CardTitle className="text-base">قانون فعلی امتیاز دعوت</CardTitle></CardHeader><CardContent className="space-y-2 text-sm leading-7">
+      <Card><CardHeader><CardTitle className="text-base">راه‌های دریافت امتیاز</CardTitle></CardHeader><CardContent className="space-y-2 text-sm leading-7">
         <p>پس از ثبت‌نام کاربر جدید با کد دعوت و تأیید موبایل، دعوت‌کننده {toPersianNumber(data.inviter_points)} امتیاز و کاربر جدید {toPersianNumber(data.invitee_points)} امتیاز دریافت می‌کنند.</p>
-        <p className="text-muted-foreground">امتیاز به‌صورت خودکار و فقط یک‌بار ثبت می‌شود؛ ورودهای بعدی امتیاز ندارند. تغییر قوانین، امتیازهای قبلی را تغییر نمی‌دهد.</p>
+        <dl className="divide-y">
+          {([
+            ['تکمیل اولیهٔ پروفایل پس از تأیید موبایل', data.profile_completion_points],
+            ['خرید خودرو در مزایده پس از تأیید معامله توسط مدیر', data.auction_purchase_points],
+            ['فروش خودرو در مزایده پس از تأیید معامله توسط مدیر', data.auction_sale_points],
+          ] as const).filter(([, points]) => points > 0).map(([label, points]) => (
+            <div key={label} className="flex justify-between gap-3 py-2">
+              <dt>{label}</dt><dd className="shrink-0 font-medium">{toPersianNumber(points)} امتیاز</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-muted-foreground">امتیاز هر فعالیت به‌صورت خودکار و یک‌بار ثبت می‌شود.</p>
         <p className="text-muted-foreground">امتیازها فعلاً فقط ثبت و نمایش داده می‌شوند؛ مصرف، تبدیل به وجه و برداشت فعال نیست.</p>
         {(currentUser.referralCredit > 0 || currentUser.referralEarnings > 0) && <p className="text-muted-foreground">اعتبارهای قبلی حذف نشده‌اند؛ این بخش فقط امتیازهای جدید را نمایش می‌دهد.</p>}
       </CardContent></Card>

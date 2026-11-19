@@ -1,4 +1,6 @@
 from datetime import timedelta
+import re
+from uuid import UUID
 
 from django.db import transaction
 from django.utils import timezone
@@ -57,6 +59,36 @@ class ServiceRequestCreateSerializer(serializers.ModelSerializer):
             note="Service request created.",
         )
         return service_request
+
+
+class ServiceRequestTrackingInputSerializer(serializers.Serializer):
+    tracking_code = serializers.CharField(max_length=36)
+    contact_phone = serializers.CharField(max_length=20)
+
+    def validate_tracking_code(self, value):
+        if re.fullmatch(r"[0-9a-fA-F]{8}", value):
+            return value.lower()
+        try:
+            return UUID(value)
+        except ValueError as exc:
+            raise serializers.ValidationError("کد پیگیری معتبر وارد کنید.") from exc
+
+    def validate_contact_phone(self, value):
+        try:
+            return normalize_phone_number(value)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError("شماره موبایل معتبر وارد کنید.") from exc
+
+
+class ServiceRequestTrackingSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source="public_id")
+    service_type_label = serializers.CharField(source="get_service_type_display")
+    status_label = serializers.CharField(source="get_status_display")
+
+    class Meta:
+        model = ServiceRequest
+        fields = ("id", "service_type_label", "status", "status_label", "scheduled_for", "admin_note", "created_at", "updated_at")
+        read_only_fields = fields
 
 
 class ServiceRequestSerializer(serializers.ModelSerializer):

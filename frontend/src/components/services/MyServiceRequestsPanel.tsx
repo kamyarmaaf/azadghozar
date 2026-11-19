@@ -1,16 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ClipboardCheck, Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
   fetchMyServiceRequests,
-  type ServiceRequestRecord,
+  serviceRequestNames,
   type ServiceRequestType,
 } from '@/lib/service-request-api';
-import { toPersianNumber } from '@/lib/utils';
+import { useCursorPage } from '@/hooks/use-cursor-page';
 
 const statusColors: Record<string, string> = {
   new: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -21,52 +21,27 @@ const statusColors: Record<string, string> = {
   cancelled: 'bg-red-50 text-red-700 border-red-200',
 };
 
-export function MyServiceRequestsPanel({
-  serviceType,
-}: {
-  serviceType?: ServiceRequestType;
-}) {
-  const [items, setItems] = useState<ServiceRequestRecord[]>([]);
-  const [nextUrl, setNextUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async (next: string | null = null) => {
-    setLoading(true);
-    try {
-      const response = await fetchMyServiceRequests({
-        serviceType,
-        nextUrl: next,
-      });
-      setItems((current) => (next ? [...current, ...response.results] : response.results));
-      setNextUrl(response.next);
-      setError('');
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'دریافت درخواست‌ها انجام نشد.');
-    } finally {
-      setLoading(false);
-    }
-  }, [serviceType]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
-
-  if (loading && items.length === 0) {
-    return <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت درخواست‌ها...</div>;
-  }
-
-  if (error && items.length === 0) {
-    return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}<Button size="sm" variant="outline" className="mr-3" onClick={() => void load()}>تلاش دوباره</Button></div>;
-  }
-
-  if (items.length === 0) {
-    return <Card><CardContent className="p-8 text-center"><ClipboardCheck className="size-12 text-muted-foreground mx-auto mb-3" /><p className="font-medium">درخواستی ثبت نشده است</p><p className="text-sm text-muted-foreground mt-1">درخواست‌های ثبت‌شده شما همراه با وضعیت پیگیری اینجا نمایش داده می‌شوند.</p></CardContent></Card>;
-  }
+export function MyServiceRequestsPanel() {
+  const [serviceType, setServiceType] = useState<ServiceRequestType | ''>('');
+  const fetchPage = useCallback((url: string | null, signal: AbortSignal) =>
+    fetchMyServiceRequests({ serviceType: serviceType || undefined, nextUrl: url, signal }), [serviceType]);
+  const page = useCursorPage(fetchPage);
+  const { items, loading, error } = page;
 
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          نوع خدمت
+          <select value={serviceType} onChange={(event) => { page.reset(); setServiceType(event.target.value as ServiceRequestType | ''); }} className="rounded-lg border bg-background px-3 py-2 text-sm">
+            <option value="">همه خدمات</option>
+            {Object.entries(serviceRequestNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <Button variant="outline" disabled={loading} onClick={page.reload}>به‌روزرسانی وضعیت</Button>
+      </div>
+      {loading && <div role="status" className="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-5 motion-safe:animate-spin" />در حال دریافت درخواست‌ها…</div>}
+      {!loading && !error && items.length === 0 && <Card><CardContent className="p-8 text-center"><ClipboardCheck className="mx-auto mb-3 size-10 text-muted-foreground" /><p className="font-medium">درخواستی برای این فیلتر پیدا نشد.</p></CardContent></Card>}
       {items.map((item) => (
         <Card key={item.id}>
           <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -75,7 +50,7 @@ export function MyServiceRequestsPanel({
                 <p className="font-semibold">{item.service_type_label}</p>
                 <Badge variant="outline" className={statusColors[item.status]}>{item.status_label}</Badge>
               </div>
-              <p className="text-sm text-muted-foreground mt-2">{item.vehicle_type} · کد پیگیری: <span dir="ltr">{item.id.slice(0, 8)}</span></p>
+              <p className="mt-2 text-sm text-muted-foreground">{item.vehicle_type} · کد پیگیری <bdi dir="ltr" className="select-all break-all font-mono">{item.id}</bdi></p>
               {item.listing_title && <p className="text-sm mt-2">آگهی: {item.listing_title}</p>}
               {item.scheduled_for && <p className="text-sm mt-2">نوبت هماهنگ‌شده: {new Date(item.scheduled_for).toLocaleString('fa-IR')}</p>}
               {item.admin_note && <p className="text-sm mt-2 whitespace-pre-wrap">توضیح پشتیبانی: {item.admin_note}</p>}
@@ -86,8 +61,11 @@ export function MyServiceRequestsPanel({
           </CardContent>
         </Card>
       ))}
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {nextUrl && <div className="text-center"><Button variant="outline" disabled={loading} onClick={() => void load(nextUrl)}>{loading ? <Loader2 className="size-4 animate-spin" /> : `نمایش ${toPersianNumber(20)} مورد بعدی`}</Button></div>}
+      {error && <div role="alert" className="text-sm text-red-700">{error}<Button size="sm" variant="outline" className="mr-3" onClick={page.reload}>تلاش دوباره</Button></div>}
+      {(page.previous || page.next) && <nav aria-label="صفحه‌بندی درخواست‌های خدمات" className="flex justify-center gap-3">
+        <Button variant="outline" disabled={loading || !page.previous} onClick={() => page.changePage(page.previous)}>قبلی</Button>
+        <Button variant="outline" disabled={loading || !page.next} onClick={() => page.changePage(page.next)}>بعدی</Button>
+      </nav>}
     </div>
   );
 }

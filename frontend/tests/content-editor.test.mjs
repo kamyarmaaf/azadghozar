@@ -17,6 +17,27 @@ function load(file, dependencies = {}) {
 }
 const { prepareContentForm } = load('content-editor-form.ts');
 
+test('a mounted consumer can read the resolved public configuration without flashing a default banner', async () => {
+  const result = { banners: [{ id: 3, title: 'Saved slide' }] };
+  const api = load('operations-api.ts', { './api': { apiRequest: async () => result } });
+  assert.equal(api.peekPublicConfiguration(), null);
+  await api.getPublicConfiguration();
+  assert.equal(api.peekPublicConfiguration(), result);
+  api.invalidatePublicConfiguration();
+  assert.equal(api.peekPublicConfiguration(), null);
+});
+
+test('a stale configuration response cannot replace a newer resolved snapshot', async () => {
+  let resolveOld; let calls = 0;
+  const old = new Promise(resolve => { resolveOld = resolve; });
+  const api = load('operations-api.ts', { './api': { apiRequest: () => ++calls === 1 ? old : Promise.resolve({ version: 2 }) } });
+  const first = api.getPublicConfiguration();
+  api.invalidatePublicConfiguration();
+  await api.getPublicConfiguration();
+  resolveOld({ version: 1 }); await first;
+  assert.equal(api.peekPublicConfiguration().version, 2);
+});
+
 test('creating content preserves server defaults and explicitly saves an unchecked publish checkbox', () => {
   const form = new FormData();
   form.set('author', '');

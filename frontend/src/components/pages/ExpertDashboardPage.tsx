@@ -1,11 +1,15 @@
 'use client';
+import { useDashboardSection } from '@/hooks/use-dashboard-section';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle, ClipboardCheck, Clock, Loader2, PlayCircle, RefreshCw } from 'lucide-react';
+import { CheckCircle, ClipboardCheck, Clock, Loader2, PlayCircle, RefreshCw, Settings } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { RoleDashboard } from '@/components/dashboard/RoleDashboard';
+import { TabsContent } from '@/components/ui/tabs';
+import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
 import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
 import { useAuth } from '@/stores/auth';
 import { getAuthSessionVersion } from '@/lib/api';
@@ -36,8 +40,11 @@ export function ExpertDashboardPage() {
 
 function ExpertDashboardContent() {
   const currentUser = useAuth((state) => state.currentUser);
+  const [activeTab, setActiveTab] = useDashboardSection('expert-dashboard');
   const [items, setItems] = useState<ServiceRequestRecord[]>([]);
   const [nextUrl, setNextUrl] = useState<string | null>(null);
+  const [previousUrl, setPreviousUrl] = useState<string | null>(null);
+  const [pageUrl, setPageUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -48,6 +55,7 @@ function ExpertDashboardContent() {
   const [reportError, setReportError] = useState('');
   const [notice, setNotice] = useState('');
   const requestVersion = useRef(0);
+  const requestController = useRef<AbortController | null>(null);
   const loadLock = useRef(false);
   const actionLock = useRef(false);
   const session = useRef(getAuthSessionVersion()).current;
@@ -56,16 +64,18 @@ function ExpertDashboardContent() {
   const load = useCallback(async (next: string | null = null) => {
     if (loadLock.current || actionLock.current || session !== getAuthSessionVersion()) return;
     const version = ++requestVersion.current;
+    const controller = new AbortController();
+    requestController.current = controller;
     loadLock.current = true;
+    setPageUrl(next);
     setLoading(true);
     setError('');
     try {
-      const response = await fetchExpertServiceRequests({ nextUrl: next, status: statusFilter || undefined });
+      const response = await fetchExpertServiceRequests({ nextUrl: next, status: statusFilter || undefined, signal: controller.signal });
       if (version !== requestVersion.current || session !== getAuthSessionVersion()) return;
-      setItems((current) => next
-        ? Array.from(new Map([...current, ...response.results].map((item) => [item.id, item])).values())
-        : response.results);
+      setItems(response.results);
       setNextUrl(response.next);
+      setPreviousUrl(response.previous);
     } catch (requestError) {
       if (version === requestVersion.current && session === getAuthSessionVersion()) {
         setError(requestError instanceof Error ? requestError.message : 'دریافت مأموریت‌ها انجام نشد.');
@@ -76,14 +86,16 @@ function ExpertDashboardContent() {
   }, [session, statusFilter]);
 
   useEffect(() => {
-    setItems([]); setNextUrl(null); setError(''); setNotice('');
+    if (activeTab !== 'missions') return;
+    setItems([]); setNextUrl(null); setPreviousUrl(null); setPageUrl(null); setError(''); setNotice('');
     const timer = window.setTimeout(() => void load(), 0);
     return () => {
       window.clearTimeout(timer);
+      requestController.current?.abort();
       requestVersion.current++;
       loadLock.current = false;
     };
-  }, [load]);
+  }, [activeTab, load]);
 
   const stats = useMemo(() => ({
     assigned: items.filter((item) => item.status === 'assigned').length,
@@ -124,14 +136,20 @@ function ExpertDashboardContent() {
   ];
 
   return (
-    <div className="py-8 px-4">
-      <div className="max-w-6xl mx-auto">
-        <div className="flex items-center gap-4 mb-8">
+    <RoleDashboard title="پنل کارشناس" sections={[
+      { value: 'missions', label: 'مأموریت‌های من', icon: ClipboardCheck },
+      { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
+    ]} value={activeTab} onChange={setActiveTab}
+      intro={<div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e6e0d8] bg-white p-5">
+        <div className="flex items-center gap-4">
           <Avatar className="size-11"><AvatarImage src={currentUser?.profilePhoto || undefined} alt={currentUser?.name || ''} /><AvatarFallback className="bg-cyan-600 text-white font-bold">{currentUser?.avatar || 'ک'}</AvatarFallback></Avatar>
           <div><h1 className="text-xl font-bold">پنل کارشناس خودرو</h1><p className="text-sm text-muted-foreground">{currentUser?.name || 'کارشناس آزادگذر'}</p></div>
         </div>
 
-        <p className="mb-3 text-sm text-muted-foreground">آمار مأموریت‌های دریافت‌شده در فهرست فعلی؛ برای دریافت موارد باقی‌مانده، «نمایش موارد بیشتر» را بزنید.</p>
+        <NotificationPanel />
+      </div>}>
+      <TabsContent value="missions">
+        <p className="mb-3 text-sm text-muted-foreground">آمار مأموریت‌های همین صفحه</p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
           {cards.map((card) => { const Icon = card.icon; return <Card key={card.label}><CardContent className="p-5 flex items-center gap-4"><div className={cn('size-11 rounded-xl flex items-center justify-center', card.color)}><Icon className="size-5" /></div><div><p className="text-2xl font-bold">{toPersianNumber(card.value)}</p><p className="text-sm text-muted-foreground">{card.label}</p></div></CardContent></Card>; })}
         </div>
@@ -142,7 +160,7 @@ function ExpertDashboardContent() {
             <div className="flex flex-wrap items-center gap-3">
               <label htmlFor="expert-status" className="text-sm">وضعیت مأموریت</label>
               <select id="expert-status" value={statusFilter} disabled={loading || Boolean(actionId)} onChange={(event) => setStatusFilter(event.target.value as ServiceRequestStatus | '')} className="rounded-lg border bg-background p-2 text-sm">
-                <option value="">همه وضعیت‌ها</option><option value="assigned">ارجاع‌شده</option><option value="in_progress">در حال انجام</option><option value="completed">تکمیل‌شده</option><option value="cancelled">لغوشده</option>
+                <option value="">همه وضعیت‌ها</option><option value="reviewing">در حال بررسی</option><option value="assigned">ارجاع‌شده</option><option value="in_progress">در حال انجام</option><option value="completed">تکمیل‌شده</option><option value="cancelled">لغوشده</option>
               </select>
               <Button variant="outline" disabled={loading || Boolean(actionId)} onClick={() => void load()}><RefreshCw className="size-4" />تازه‌سازی</Button>
             </div>
@@ -159,7 +177,7 @@ function ExpertDashboardContent() {
                 </form>
               </DialogContent>
             </Dialog>
-            {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}<Button size="sm" variant="outline" className="mr-2" disabled={loading || Boolean(actionId)} onClick={() => void load()}>تلاش دوباره</Button></div>}
+            {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}<Button size="sm" variant="outline" className="mr-2" disabled={loading || Boolean(actionId)} onClick={() => void load(pageUrl)}>تلاش دوباره</Button></div>}
             {loading && items.length === 0 && <div className="flex justify-center items-center gap-2 p-10 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت...</div>}
             {!loading && !error && items.length === 0 && <div className="p-10 text-center"><CheckCircle className="size-12 text-emerald-500 mx-auto mb-3" /><p className="font-medium">مأموریتی با این وضعیت وجود ندارد</p></div>}
             {items.map((item) => (
@@ -174,20 +192,25 @@ function ExpertDashboardContent() {
                     {item.scheduled_for && <p className="text-xs text-cyan-700 mt-2 flex items-center gap-1"><Clock className="size-3.5" />{new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(item.scheduled_for))}</p>}
                   </div>
                   <div className="flex gap-2 shrink-0">
-                    {item.status === 'assigned' && <Button disabled={Boolean(actionId) || loading} onClick={() => void changeStatus(item, 'in_progress')}>{actionId === item.id ? <Loader2 className="size-4 animate-spin" /> : <PlayCircle className="size-4" />}شروع</Button>}
+                    {(item.status === 'assigned' || (item.status === 'reviewing' && item.assigned_expert !== null)) && <Button disabled={Boolean(actionId) || loading} onClick={() => void changeStatus(item, 'in_progress')}>{actionId === item.id ? <Loader2 className="size-4 animate-spin" /> : <PlayCircle className="size-4" />}شروع</Button>}
                     {item.status === 'in_progress' && <Button className="bg-emerald-600 hover:bg-emerald-700" disabled={Boolean(actionId) || loading} onClick={() => { setReportItem(item); setReport(item.expert_note); setReportError(''); }}>{actionId === item.id ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />}ثبت گزارش و تکمیل</Button>}
                   </div>
                 </div>
               </div>
             ))}
-            {nextUrl && <div className="text-center pt-2"><Button variant="outline" disabled={loading || Boolean(actionId)} onClick={() => void load(nextUrl)}>{loading ? <Loader2 className="size-4 animate-spin" /> : 'نمایش موارد بیشتر'}</Button></div>}
+            {(previousUrl || nextUrl) && <nav aria-label="صفحه‌بندی مأموریت‌ها" className="flex justify-center gap-3 pt-2">
+              <Button variant="outline" disabled={!previousUrl || loading || Boolean(actionId)} onClick={() => void load(previousUrl)}>قبلی</Button>
+              <Button variant="outline" disabled={!nextUrl || loading || Boolean(actionId)} onClick={() => void load(nextUrl)}>بعدی</Button>
+            </nav>}
           </CardContent>
         </Card>
+      </TabsContent>
+      <TabsContent value="settings">
         <Card className="mt-6">
           <CardHeader><CardTitle className="text-lg">پروفایل شخصی کارشناس</CardTitle></CardHeader>
           <CardContent><ProfileSettingsForm /></CardContent>
         </Card>
-      </div>
-    </div>
+      </TabsContent>
+    </RoleDashboard>
   );
 }

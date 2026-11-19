@@ -5,6 +5,7 @@ import {
   ShieldCheck, Eye, Database, Lock, Globe, Bell, UserX,
   ChevronDown, Clock, MessageSquare, CheckCircle2, Cookie,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useNavigation } from '@/stores/navigation';
 import { Card } from '@/components/ui/card';
 import {
@@ -28,7 +29,7 @@ function PrivacyArticle({ number, title, children }: { number: string; title: st
 interface PrivacySection {
   id: string;
   title: string;
-  icon: React.ElementType;
+  icon: LucideIcon;
   content: React.ReactNode;
 }
 

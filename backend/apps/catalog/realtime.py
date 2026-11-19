@@ -13,6 +13,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 
 logger = logging.getLogger(__name__)
 CHAT_PROTOCOL = "azadgozar-chat-v1"
+HEARTBEAT_INTERVAL = 25
 
 
 def user_group(user_id):
@@ -52,6 +53,7 @@ class ListingEventConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=4401)
             return
         self.user_id, expires_at = authenticated
+        self.access_revoked = False
         self.group_name = user_group(self.user_id)
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept(subprotocol=CHAT_PROTOCOL)
@@ -64,8 +66,23 @@ class ListingEventConsumer(AsyncJsonWebsocketConsumer):
 
     async def send_heartbeats(self):
         while True:
-            await asyncio.sleep(25)
+            await asyncio.sleep(HEARTBEAT_INTERVAL)
+            if not await self.verify_current_access():
+                return
             await self.send_json({"type": "ping"})
+
+    async def verify_current_access(self):
+        if self.access_revoked:
+            return False
+        # HTTP requests recheck the account on every call. Existing sockets must
+        # also respect deactivation/deletion and token expiry before private data.
+        authenticated = await authenticate_access_token(self.scope['subprotocols'][1])
+        if authenticated and authenticated[0] == self.user_id:
+            return True
+        self.access_revoked = True
+        await self.channel_layer.group_discard(self.group_name, self.channel_name)
+        await self.close(code=4401)
+        return False
 
     async def disconnect(self, code):
         if hasattr(self, "expiry_task"):
@@ -80,10 +97,12 @@ class ListingEventConsumer(AsyncJsonWebsocketConsumer):
         await self.close(code=4400)
 
     async def listing_read(self, event):
-        await self.send_json({"type": "message.read", **event["payload"]})
+        if await self.verify_current_access():
+            await self.send_json({"type": "message.read", **event["payload"]})
 
     async def listing_message(self, event):
-        await self.send_json({"type": "message.created", **event["payload"]})
+        if await self.verify_current_access():
+            await self.send_json({"type": "message.created", **event["payload"]})
 
 
 websocket_urlpatterns = [

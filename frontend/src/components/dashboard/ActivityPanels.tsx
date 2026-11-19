@@ -1,13 +1,15 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useNotifications } from '@/stores/notifications';
+import { useNotifications, type Notice } from '@/stores/notifications';
 import { useAuth } from '@/stores/auth';
+import { buildPageUrl } from '@/lib/routes';
 import { ApiError } from '@/lib/api';
 import { operations, type Page } from '@/lib/operations-api';
 import { type PublicListingSummary } from '@/lib/listing-api';
 import { PublicListingCard } from '@/components/vehicle/PublicListingCard';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover';
+import { NotificationDetailsDialog } from '@/components/dashboard/NotificationDetailsDialog';
 
 function ErrorMessage({ error }: { error: string }) { return error ? <p role="alert" className="my-3 text-sm text-red-700">{error}</p> : null; }
 
@@ -16,10 +18,13 @@ export function NotificationPanel() {
   return userId ? <NotificationContent key={userId} /> : null;
 }
 
-function NotificationContent() {
-  const [open, setOpen] = useState(false);
-  const { items, page, nextPage, previousPage, loading, unreadCount, error, mutatingIds, load, refreshCount, mark, markAll, cancelList, cancelRequests } = useNotifications();
+export function useNotificationCount() {
+  const userId = useAuth((state) => state.currentUser?.id);
+  const unreadCount = useNotifications(state => state.unreadCount);
+  const refreshCount = useNotifications(state => state.refreshCount);
+  const cancelRequests = useNotifications(state => state.cancelRequests);
   useEffect(() => {
+    if (!userId) return;
     void refreshCount();
     const refresh = () => { if (document.visibilityState === 'visible') void refreshCount(); };
     const timer = window.setInterval(refresh, 60_000);
@@ -31,13 +36,38 @@ function NotificationContent() {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [refreshCount, cancelRequests]);
-  useEffect(() => { if (open) { void load(); void refreshCount(true); } return () => cancelList(); }, [open, load, refreshCount, cancelList]);
+  }, [userId, refreshCount, cancelRequests]);
+  return unreadCount;
+}
+
+function NotificationContent() {
+  const [open, setOpen] = useState(false);
+  const unreadCount = useNotificationCount();
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild><Button variant="outline" aria-expanded={open}>
       اعلان‌ها {unreadCount !== null && unreadCount > 0 && <span aria-label="اعلان خوانده‌نشده" className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{unreadCount.toLocaleString('fa-IR')}</span>}
     </Button></PopoverTrigger>
     <PopoverContent role="region" aria-label="اعلان‌ها" dir="rtl" align="end" sideOffset={8} collisionPadding={16} className="z-40 w-80 max-w-[85vw] max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-auto rounded-xl border bg-background p-4 shadow-lg motion-reduce:animate-none">
+      {open && <NotificationList />}
+    </PopoverContent>
+  </Popover>;
+}
+
+export function NotificationList() {
+  const userId = useAuth((state) => state.currentUser?.id);
+  return userId ? <NotificationListContent key={userId} /> : null;
+}
+
+function NotificationListContent() {
+  const [selectedNotice, setSelectedNotice] = useState<Notice | null>(null);
+  const userId = useAuth((state) => state.currentUser?.id);
+  const { items, page, nextPage, previousPage, loading, error, mutatingIds, load, refreshCount, mark, markAll, cancelList } = useNotifications();
+  useEffect(() => {
+    void load();
+    void refreshCount();
+    return () => cancelList();
+  }, [load, refreshCount, cancelList]);
+  return <>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="ghost" disabled={loading || Boolean(mutatingIds.length)} onClick={() => { void load(page); void refreshCount(true); }}>به‌روزرسانی</Button>
         <Button size="sm" variant="ghost" disabled={loading || !items.some((notice) => !notice.is_read) || Boolean(mutatingIds.length)} onClick={() => void markAll()}>خواندن این صفحه و قدیمی‌ترها</Button>
@@ -46,8 +76,16 @@ function NotificationContent() {
       {loading && <p role="status">در حال دریافت…</p>}
       {!loading && !error && !items.length && <p>اعلانی ندارید.</p>}
       {items.map((notice) => <article key={notice.id} className="border-b py-3 text-sm">
-        <p className={`break-words whitespace-pre-wrap ${notice.is_read ? 'text-muted-foreground' : 'font-semibold'}`}>{notice.title}</p>
+        <button type="button" className="block w-full rounded-lg p-2 text-start transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          onClick={() => {
+            setSelectedNotice(notice);
+            if (!notice.is_read && !loading && !mutatingIds.length) void mark(notice.id);
+          }}>
+          <span className={`block break-words whitespace-pre-wrap ${notice.is_read ? 'text-muted-foreground' : 'font-semibold'}`}>{notice.title}</span>
+          <span className="mt-1 block text-xs font-medium text-[#183B56]">مشاهده جزئیات</span>
+        </button>
         <small>{new Date(notice.created_at).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran' })}</small>
+        {notice.auction_id && <a className="ms-3 font-semibold text-primary underline" href={buildPageUrl('auction-detail', { auctionId: notice.auction_id })}>مشاهدهٔ مزایده</a>}
         {!notice.is_read && <Button size="sm" variant="ghost" disabled={loading || Boolean(mutatingIds.length)} onClick={() => void mark(notice.id)}>خواندم</Button>}
       </article>)}
       {error && <Button size="sm" variant="outline" disabled={loading || Boolean(mutatingIds.length)} onClick={() => void load(page)}>تلاش دوباره</Button>}
@@ -56,8 +94,8 @@ function NotificationContent() {
         <span className="text-xs" aria-live="polite">صفحه {page.toLocaleString('fa-IR')}</span>
         <Button size="sm" variant="outline" disabled={!nextPage || loading || Boolean(mutatingIds.length)} onClick={() => nextPage && void load(nextPage)}>بعدی</Button>
       </nav>
-    </PopoverContent>
-  </Popover>;
+      {selectedNotice && userId && <NotificationDetailsDialog key={`${userId}:${selectedNotice.id}`} notice={selectedNotice} onClose={() => setSelectedNotice(null)} />}
+  </>;
 }
 
 export function ViewingHistoryPanel() {

@@ -12,12 +12,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import {
   fetchAdminServiceRequests,
   fetchExpertOptions,
+  serviceRequestNames,
   updateAdminServiceRequest,
   type ServiceRequestRecord,
   type ServiceRequestStatus,
   type ServiceRequestType,
 } from '@/lib/service-request-api';
 import { useCursorPage } from '@/hooks/use-cursor-page';
+import { ServiceScheduleForm, formatServiceSchedule } from '@/components/services/ServiceScheduleForm';
 
 const statuses: Array<{ value: '' | ServiceRequestStatus; label: string }> = [
   { value: '', label: 'همه وضعیت‌ها' },
@@ -29,18 +31,6 @@ const statuses: Array<{ value: '' | ServiceRequestStatus; label: string }> = [
   { value: 'cancelled', label: 'لغوشده' },
 ];
 
-const serviceTypes: Array<{ value: '' | ServiceRequestType; label: string }> = [
-  { value: '', label: 'همه خدمات' },
-  { value: 'inspection', label: 'بازرسی' },
-  { value: 'transfer', label: 'انتقال مالکیت' },
-  { value: 'transport', label: 'حمل‌ونقل' },
-  { value: 'consultation', label: 'مشاوره' },
-  { value: 'document_check', label: 'استعلام مدارک' },
-  { value: 'status_check', label: 'استعلام وضعیت' },
-  { value: 'buy_assist', label: 'همراهی خرید' },
-  { value: 'sell_assist', label: 'همراهی فروش' },
-];
-
 const statusColors: Record<ServiceRequestStatus, string> = {
   new: 'bg-blue-50 text-blue-700 border-blue-200',
   reviewing: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -50,9 +40,12 @@ const statusColors: Record<ServiceRequestStatus, string> = {
   cancelled: 'bg-red-50 text-red-700 border-red-200',
 };
 
-export function AdminServiceRequestsPanel() {
-  const [selectedStatus, setSelectedStatus] = useState<'' | ServiceRequestStatus>('new');
-  const [selectedType, setSelectedType] = useState<'' | ServiceRequestType>('');
+export function AdminServiceRequestsPanel({ initialType = '', initialStatus = '' }: {
+  initialType?: ServiceRequestType | '';
+  initialStatus?: ServiceRequestStatus | '';
+} = {}) {
+  const [selectedStatus, setSelectedStatus] = useState<'' | ServiceRequestStatus>(initialStatus);
+  const [selectedType, setSelectedType] = useState<'' | ServiceRequestType>(initialType);
   const [query, setQuery] = useState('');
   const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -101,7 +94,7 @@ export function AdminServiceRequestsPanel() {
             <p>خودرو: {selected.listing_title || selected.vehicle_type}</p>
             <p className="whitespace-pre-wrap break-words">شرح درخواست: {selected.details || 'ثبت نشده'}</p>
             <p>کارشناس: {selected.assigned_expert_name || 'تعیین نشده'}</p>
-            <p>نوبت: {selected.scheduled_for ? new Date(selected.scheduled_for).toLocaleString('fa-IR') : 'تعیین نشده'}</p>
+            <p>نوبت: {selected.scheduled_for ? formatServiceSchedule(selected.scheduled_for) : 'تعیین نشده'}</p>
             <p className="whitespace-pre-wrap break-words">گزارش کارشناس: {selected.expert_note || 'ثبت نشده'}</p>
             <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void updateItem(selected, { adminNote: note }); }}>
               <label htmlFor="service-admin-note">توضیح پشتیبانی برای متقاضی</label>
@@ -118,10 +111,11 @@ export function AdminServiceRequestsPanel() {
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative">
               <Search className="absolute right-3 top-2.5 size-4 text-muted-foreground" />
-              <Input value={query} onChange={(event) => { resetFilters(); setQuery(event.target.value); }} placeholder="نام یا موبایل" className="pr-9" />
+              <Input value={query} onChange={(event) => { resetFilters(); setQuery(event.target.value); }} placeholder="نام، موبایل یا کد پیگیری" className="pr-9" />
             </div>
             <select value={selectedType} aria-label="فیلتر نوع خدمت" onChange={(event) => { resetFilters(); setSelectedType(event.target.value as '' | ServiceRequestType); }} className="h-9 rounded-md border border-input bg-transparent px-3 text-sm">
-              {serviceTypes.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              <option value="">همه خدمات</option>
+              {Object.entries(serviceRequestNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
             <select value={selectedStatus} aria-label="فیلتر وضعیت خدمت" onChange={(event) => { resetFilters(); setSelectedStatus(event.target.value as '' | ServiceRequestStatus); }} className="h-9 rounded-md border border-input bg-transparent px-3 text-sm">
               {statuses.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -161,11 +155,12 @@ export function AdminServiceRequestsPanel() {
                       </select>
                     </TableCell>
                     <TableCell>
-                      <form className="mb-2 flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); const value = new FormData(event.currentTarget).get('schedule'); if (value) void updateItem(item, { scheduledFor: new Date(String(value)).toISOString() }); }}>
-                        <Input name="schedule" type="datetime-local" aria-label="زمان نوبت کارشناس" required disabled={loading || actionId !== null || !item.assigned_expert || ['completed', 'cancelled'].includes(item.status)} className="w-48" />
-                        <Button size="sm" type="submit" disabled={loading || actionId !== null || !item.assigned_expert || ['completed', 'cancelled'].includes(item.status)}>ثبت نوبت</Button>
-                        {item.scheduled_for && <p className="text-xs w-full">نوبت فعلی: {new Date(item.scheduled_for).toLocaleString('fa-IR')}</p>}
-                      </form>
+                      <ServiceScheduleForm
+                        key={item.scheduled_for}
+                        scheduledFor={item.scheduled_for}
+                        disabled={loading || actionId !== null || !item.assigned_expert || ['completed', 'cancelled'].includes(item.status)}
+                        onSave={(scheduledFor) => void updateItem(item, { scheduledFor })}
+                      />
                       <div className="flex flex-wrap items-center gap-1">
                         <Button size="sm" variant="outline" disabled={loading} onClick={() => { setSelectedId(item.id); setNote(item.admin_note); setError(''); }}>مشاهده و توضیحات</Button>
                         {item.status === 'new' && <Button size="sm" variant="outline" disabled={loading || actionId !== null} onClick={() => void updateItem(item, { status: 'reviewing' })}>{actionId === item.id ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}بررسی</Button>}

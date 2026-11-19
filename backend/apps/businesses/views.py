@@ -399,6 +399,7 @@ class AdminBusinessReviewView(APIView):
         Notification.objects.create(
             user_id=business.owner_id,
             title=f"کسب‌وکار {business.name}: {business.get_verification_status_display()}"[:240],
+            body=business.verification_note,
         )
         return Response(BusinessProfileSerializer(business).data)
 

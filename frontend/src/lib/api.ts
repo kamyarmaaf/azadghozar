@@ -21,7 +21,7 @@ export function resolveMediaUrl(value: string | null | undefined): string {
 }
 
 const ACCESS_TOKEN_KEY = "azadgozar-access-token";
-const REFRESH_TOKEN_KEY = "azadgozar-refresh-token";
+export const REFRESH_TOKEN_KEY = "azadgozar-refresh-token";
 
 export interface AuthTokens {
   access: string;
@@ -185,6 +185,7 @@ export async function apiRequest<T>(
   }
 
   const sessionRefresh = authenticated ? getRefreshToken() : null;
+  const requestSession = authenticated ? getAuthSessionVersion() : null;
   const access = authenticated ? getAccessToken() : null;
   if (access) requestHeaders.set("Authorization", `Bearer ${access}`);
 
@@ -196,6 +197,10 @@ export async function apiRequest<T>(
     });
     return { response, payload: await readResponseBody(response) };
   }, timeoutMs ?? (requestOptions.method && requestOptions.method !== 'GET' ? 120_000 : 20_000), requestOptions.signal);
+
+  if (authenticated && requestSession !== getAuthSessionVersion()) {
+    throw new ApiError("حساب کاربری تغییر کرده است؛ پاسخ درخواست قبلی کنار گذاشته شد.", 409, null);
+  }
 
   if (response.status === 401 && authenticated && retryAfterRefresh) {
     if (getRefreshToken() !== sessionRefresh) {

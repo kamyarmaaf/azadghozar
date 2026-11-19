@@ -189,7 +189,7 @@ const dashboardByRole: Record<UserRole, PageId> = {
   admin: "admin-dashboard",
   org: "org-panel",
   free_zone_supervisor: "org-panel",
-  smart_id_operator: "smart-id",
+  smart_id_operator: "smart-id-dashboard",
 };
 
 export function mapUser(user: BackendUser): AuthUser {
@@ -452,11 +452,12 @@ export async function updateProfilePhoto(photo: File): Promise<AuthUser> {
 
 export async function verifyReferralCode(
   code: string,
+  signal?: AbortSignal,
 ): Promise<{ valid: boolean; referrerName?: string }> {
   const response = await apiRequest<{
     valid: boolean;
     referrer_name?: string;
-  }>(`/auth/referrals/verify/?code=${encodeURIComponent(code)}`);
+  }>(`/auth/referrals/verify/?code=${encodeURIComponent(code)}`, { signal, cache: 'no-store' });
   return {
     valid: response.valid,
     referrerName: response.referrer_name,
@@ -563,14 +564,24 @@ export function clearSession(): void {
 
 
 export interface ReferralPointsPage {
+  referral_code: string;
   next: string | null;
   previous: string | null;
   balance: number;
   referral_count: number;
   inviter_points: number;
   invitee_points: number;
+  profile_completion_points: number;
+  auction_purchase_points: number;
+  auction_sale_points: number;
   redemption_enabled: boolean;
-  results: { id: number; points: number; reason: 'inviter' | 'invitee'; reason_label: string; created_at: string }[];
+  results: {
+    id: number;
+    points: number;
+    reason: 'inviter' | 'invitee' | 'profile' | 'auction_purchase' | 'auction_sale';
+    reason_label: string;
+    created_at: string;
+  }[];
 }
 
 export function fetchReferralPointsPage(pageUrl?: string | null, signal?: AbortSignal): Promise<ReferralPointsPage> {

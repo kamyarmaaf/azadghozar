@@ -64,7 +64,7 @@ export function ContentListingPage({ kind }: { kind: 'videos' | 'articles' }) {
             return (
               <button key={item.id} type="button" className="group overflow-hidden rounded-xl border bg-white text-right hover:shadow-lg" onClick={() => navigateTo(isVideo ? 'video-detail' : 'article-detail', isVideo ? { videoSlug: item.slug } : { articleSlug: item.slug })}>
                 <div className="relative h-44 bg-slate-100">
-                  {image ? <OptimizedImage src={contentImageUrl(image)} alt={item.title} fill className="object-cover" /> : <div className="flex h-full items-center justify-center text-sm text-muted-foreground">تصویر ثبت نشده است</div>}
+                  {image ? <OptimizedImage src={contentImageUrl(image)} alt={item.image_alt || item.title} fill className="object-cover" /> : <div className="flex h-full items-center justify-center text-sm text-muted-foreground">تصویر ثبت نشده است</div>}
                   {isVideo && <Play className="absolute bottom-3 right-3 size-9 rounded-full bg-white p-2 text-brand" />}
                 </div>
                 <div className="space-y-2 p-4">

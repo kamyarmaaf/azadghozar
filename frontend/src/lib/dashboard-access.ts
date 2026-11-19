@@ -3,7 +3,7 @@ import type { PageId } from '@/stores/navigation';
 
 const dashboards = new Set<PageId>([
   'buyer-dashboard', 'seller-dashboard', 'gallery-dashboard', 'agency-dashboard',
-  'expert-dashboard', 'admin-dashboard', 'org-panel',
+  'expert-dashboard', 'admin-dashboard', 'smart-id-dashboard', 'org-panel',
 ]);
 export function dashboardAccess(page: PageId, user: AuthUser | null): boolean {
   if (!dashboards.has(page)) return true;
@@ -14,6 +14,7 @@ export function dashboardAccess(page: PageId, user: AuthUser | null): boolean {
   const roles: Partial<Record<PageId, string[]>> = {
     'buyer-dashboard': ['buyer'], 'seller-dashboard': ['seller'],
     'expert-dashboard': ['expert'], 'admin-dashboard': ['admin'],
+    'smart-id-dashboard': ['smart_id_operator'],
     'org-panel': ['org', 'free_zone_supervisor'],
   };
   return roles[page]?.includes(user.role) ?? false;

@@ -30,6 +30,37 @@ services:
       - "8000:8000"
 
 
+  auction_finalizer:
+    image: karvo-backend:latest
+    build:
+      context: .
+      dockerfile: docker/dev/backend/Dockerfile
+    command: python manage.py finalize_auctions --watch
+    env_file: [.env.dev]
+    volumes: [./backend:/app]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  listing_alert_worker:
+    build:
+      context: .
+      dockerfile: docker/dev/backend/Dockerfile
+    env_file:
+      - .env.dev
+    volumes:
+      - ./backend:/app
+
+  celery_beat:
+    build:
+      context: .
+      dockerfile: docker/dev/backend/Dockerfile
+    env_file:
+      - .env.dev
+    volumes:
+      - ./backend:/app
+
   celery_worker:
     build:
       context: .

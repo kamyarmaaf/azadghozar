@@ -1,4 +1,5 @@
 'use client';
+import { useDashboardSection } from '@/hooks/use-dashboard-section';
 import { AnalyticsPanel, NotificationPanel } from '@/components/dashboard/ActivityPanels';
 
 import { useEffect, useState } from 'react';
@@ -17,7 +18,9 @@ import {
 } from '@/lib/listing-api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { TabsContent } from '@/components/ui/tabs';
+import { RoleDashboard } from '@/components/dashboard/RoleDashboard';
+import { MyAuctionsPanel } from '@/components/dashboard/MyAuctionsPanel';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from '@/components/ui/table';
@@ -26,7 +29,7 @@ import { ApiError } from '@/lib/api';
 import {
   Car, Eye, ArrowLeftRight, BarChart3, MessageSquare,
   Settings, Pencil, Trash2, Plus, TrendingUp, DollarSign, UserPlus, Loader2, RefreshCw,
-  CalendarDays,
+  CalendarDays, LayoutDashboard, Gavel, Warehouse,
 } from 'lucide-react';
 import { ReferralTab } from '@/components/dashboard/ReferralTab';
 import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
@@ -46,9 +49,12 @@ const statusMap: Record<string, { label: string; className: string }> = {
 export function SellerDashboardPage() {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const currentUser = useAuth((state) => state.currentUser);
-  const [activeTab, setActiveTab] = useState('listings');
+  const [activeTab, setActiveTab] = useDashboardSection('seller-dashboard');
   const [query, setQuery] = useState({ page: 1, q: '', status: '', ordering: 'newest' });
   const [revision, setRevision] = useState(0);
+  const [recentListings, setRecentListings] = useState<VehicleListing[] | null>(null);
+  const [recentError, setRecentError] = useState('');
+  const [recentRevision, setRecentRevision] = useState(0);
   const [sellerVehicles, setSellerVehicles] = useState<VehicleListing[]>([]);
   const [isLoadingListings, setIsLoadingListings] = useState(true);
   const [listingsError, setListingsError] = useState('');
@@ -59,6 +65,7 @@ export function SellerDashboardPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   useEffect(() => {
+    if (!['dashboard', 'listings', 'stats'].includes(activeTab)) return;
     const controller = new AbortController();
     setSummaryError('');
     void fetchManagedListingSummary(controller.signal).then(data => {
@@ -67,7 +74,22 @@ export function SellerDashboardPage() {
       if (!controller.signal.aborted) setSummaryError(error instanceof Error ? error.message : 'دریافت آمار انجام نشد.');
     });
     return () => controller.abort();
-  }, [revision]);
+  }, [revision, activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'dashboard') return;
+    const controller = new AbortController();
+    setRecentListings(null);
+    setRecentError('');
+    void fetchVehicleListings({
+      mine: true, authenticated: true, page: 1, pageSize: 5, ordering: 'newest', signal: controller.signal,
+    }).then((response) => {
+      if (!controller.signal.aborted) setRecentListings(response.results);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setRecentError(error instanceof Error ? error.message : 'دریافت آگهی‌ها انجام نشد.');
+    });
+    return () => controller.abort();
+  }, [activeTab, revision, recentRevision]);
 
   useEffect(() => {
     if (activeTab !== 'listings') return;
@@ -134,18 +156,41 @@ export function SellerDashboardPage() {
   ];
 
   const tabs = [
+    { value: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
+    { value: 'auctions', label: 'مزایده‌های من', icon: Gavel },
+    { value: 'smart-garage', label: 'شناسنامه هوشمند و گاراژ من', icon: Warehouse },
     { value: 'listings', label: 'آگهی‌های من', icon: Car },
     { value: 'visits', label: 'درخواست‌های بازدید', icon: CalendarDays },
-    { value: 'inspections', label: 'درخواست‌های بازرسی', icon: BarChart3 },
+    { value: 'inspections', label: 'درخواست‌های خدمات', icon: BarChart3 },
     { value: 'stats', label: 'آمار محدود', icon: TrendingUp },
     { value: 'messages', label: 'پیام‌ها', icon: MessageSquare },
     { value: 'referral', label: 'دعوت از دوستان', icon: UserPlus },
     { value: 'settings', label: 'تنظیمات', icon: Settings },
   ];
 
+  const summaryCards = (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+      {stats.map((stat) => {
+        const Icon = stat.icon;
+        return (
+          <Card key={stat.label} className="hover-lift shadow-card">
+            <CardContent className="p-4 flex items-center gap-4">
+              <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center shrink-0', stat.color)}>
+                <Icon className="size-6" />
+              </div>
+              <div>
+                <p className="text-2xl font-bold">{stat.value}</p>
+                <p className="text-sm text-muted-foreground">{stat.label}</p>
+              </div>
+            </CardContent>
+          </Card>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <div className="py-8 px-4">
-      <div className="max-w-7xl mx-auto">
+    <RoleDashboard title="پنل فروشنده" sections={tabs} value={activeTab} onChange={setActiveTab} intro={<>
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
           <div className="flex items-center gap-4">
@@ -165,46 +210,41 @@ export function SellerDashboardPage() {
           </Button></div>
         </div>
 
-        {/* Stats Row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          {stats.map((stat) => {
-            const Icon = stat.icon;
-            return (
-              <Card key={stat.label} className="hover-lift shadow-card">
-                <CardContent className="p-4 flex items-center gap-4">
-                  <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center shrink-0', stat.color)}>
-                    <Icon className="size-6" />
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-sm text-muted-foreground">{stat.label}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-
-        {/* Tabs */}
         {summaryError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-red-700"><span>{summaryError}</span><Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}>دریافت دوباره آمار</Button></div>}
-        <Tabs dir="rtl" value={activeTab} onValueChange={setActiveTab}>
-          <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5 whitespace-nowrap">
-                    <Icon className="size-4" />
-                    <span className="hidden sm:inline">{tab.label}</span>
-                    <span className="sm:hidden">{tab.label.replace(/آگهی‌های من/, 'آگهی‌ها').replace(/درخواست‌های بازرسی/, 'بازرسی').replace(/آمار و گزارش/, 'آمار').replace(/پیام‌ها/, 'پیام').replace(/تنظیمات/, 'تنظیمات')}</span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </div>
-
-          {/* My Listings Tab */}
+      </>}>
+          <TabsContent value="dashboard">
+            {summaryCards}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Button variant="outline" onClick={() => setActiveTab('listings')}><Car className="size-4" />آگهی‌های من</Button>
+              <Button variant="outline" onClick={() => setActiveTab('messages')}><MessageSquare className="size-4" />پیام‌های خریداران</Button>
+              <Button variant="outline" onClick={() => setActiveTab('visits')}><CalendarDays className="size-4" />درخواست‌های بازدید</Button>
+            </div>
+            <Card className="mt-5 gap-0">
+              <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle>آخرین آگهی‌های من</CardTitle>
+                <Button variant="ghost" size="sm" onClick={() => setActiveTab('listings')}>مشاهده همه</Button>
+              </CardHeader>
+              <CardContent className="divide-y">
+                {recentError ? <div role="alert" className="space-y-2 py-4 text-sm text-destructive">
+                  <p>{recentError}</p><Button variant="outline" size="sm" onClick={() => setRecentRevision((value) => value + 1)}>تلاش دوباره</Button>
+                </div> : !recentListings ? <p role="status" className="py-4 text-sm text-muted-foreground">در حال دریافت…</p>
+                  : recentListings.length === 0 ? <p className="py-4 text-sm text-muted-foreground">هنوز آگهی‌ای ثبت نشده است.</p>
+                  : recentListings.map((listing) => <div key={listing.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                    <span className="font-medium">{listing.brand_name} {listing.model_name}</span>
+                    <Badge variant="outline" className={statusMap[listing.status]?.className}>{statusMap[listing.status]?.label || listing.status}</Badge>
+                  </div>)}
+              </CardContent>
+            </Card>
+          </TabsContent>
+          <TabsContent value="smart-garage" className="mt-6">
+            <Card><CardContent className="space-y-3 p-5">
+              <h2 className="font-bold">شناسنامه هوشمند و گاراژ من</h2>
+              <p className="text-sm text-muted-foreground">فرم شناسنامه قابل مشاهده است. ذخیره‌سازی خودرو و مدارک به‌زودی فعال می‌شود.</p>
+              <Button variant="outline" onClick={() => navigateTo('smart-id')}>مشاهده پیش‌نمایش</Button>
+            </CardContent></Card>
+          </TabsContent>
           <TabsContent value="listings" className="mt-6">
+            {summaryCards}
             <div className="mb-4 flex flex-col gap-3 sm:flex-row">
               <Input aria-label="جستجو در آگهی‌های من" placeholder="جستجوی برند، مدل یا شهر" value={query.q} disabled={deletingId !== null} onChange={event => updateFilter('q', event.target.value)} className="sm:max-w-sm" />
               <select aria-label="وضعیت آگهی" value={query.status} disabled={deletingId !== null} onChange={event => updateFilter('status', event.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm">
@@ -302,7 +342,7 @@ export function SellerDashboardPage() {
 
           {/* Inspections Tab */}
           <TabsContent value="inspections" className="mt-6">
-            <MyServiceRequestsPanel serviceType="inspection" />
+            <MyServiceRequestsPanel />
           </TabsContent>
 
           {/* Stats Tab */}
@@ -343,6 +383,7 @@ export function SellerDashboardPage() {
           </TabsContent>
 
           {/* Settings Tab */}
+          <TabsContent value="auctions" className="mt-6"><MyAuctionsPanel side="selling" /></TabsContent>
           <TabsContent value="settings" className="mt-6">
             <Card>
               <CardHeader>
@@ -353,8 +394,6 @@ export function SellerDashboardPage() {
               </CardContent>
             </Card>
           </TabsContent>
-        </Tabs>
-      </div>
-    </div>
+    </RoleDashboard>
   );
 }

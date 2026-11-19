@@ -13,4 +13,7 @@ coverage/
 .vscode/
 
 .next-browser-test/
+.next-dashboard-check/
+.next-content-seo-audit/
+.next-mobile-audit/
 artifacts/

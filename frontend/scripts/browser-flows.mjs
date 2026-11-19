@@ -65,13 +65,16 @@ try {
   await buyer.getByRole('dialog').getByText('پیام آزمایشی مرورگر برای هماهنگی بازدید',{exact:true}).last().waitFor(); await buyer.keyboard.press('Escape');
  });
  await step('buyer books a real future visit from the mobile calendar',async()=>{
-  const calendar=buyer.locator('button.group\\/day:not([disabled])'); await calendar.last().click();
+  await buyer.getByRole('button', { name: 'تاریخ بازدید', exact: true }).click();
+  const calendar=buyer.getByRole('dialog', { name: 'انتخاب تاریخ بازدید' });
+  await calendar.locator('button.group\\/day:not([disabled])').last().click();
+  await calendar.waitFor({ state: 'hidden' });
   const slot=buyer.getByRole('button',{name:/^[۰-۹]+:۰۰ - /}).filter({visible:true});
   await slot.first().waitFor(); await slot.first().click();
-  await buyer.getByPlaceholder('مثلاً: علی محمدی').fill('خریدار آزمایشی');
-  await buyer.getByPlaceholder('۰۹۱۲۳۴۵۶۷۸۹',{exact:true}).fill('09120000092');
+  await buyer.getByRole('textbox', { name: 'نام و نام خانوادگی' }).fill('خریدار آزمایشی');
+  await buyer.getByRole('textbox', { name: 'شماره موبایل' }).fill('09120000092');
   const visit=buyer.waitForResponse(r=>r.url().includes('/service-requests/visits/')&&r.request().method()==='POST');
-  await buyer.getByRole('button',{name:'ثبت درخواست بازدید',exact:true}).click(); assert.equal((await visit).status(),201);
+  await buyer.getByRole('button',{name:'رزرو بازدید',exact:true}).click(); assert.equal((await visit).status(),201);
   await buyer.getByRole('heading',{name:'درخواست شما ثبت شد',exact:true}).waitFor();
  });
  await step('seller receives the buyer message and visit request',async()=>{

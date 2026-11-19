@@ -1,6 +1,16 @@
 'use client';
+import { useDashboardSection } from '@/hooks/use-dashboard-section';
+import { AdminMobileMenu } from '@/components/dashboard/AdminMobileMenu';
+import { AdminOverview, adminSections } from '@/components/dashboard/AdminOverview';
+import { Input } from '@/components/ui/input';
+import { BrandLogo } from '@/components/brand/BrandLogo';
+import { AdminNewsletterPanel } from '@/components/dashboard/AdminNewsletterPanel';
+import { AdminPaymentGatewaysPanel } from '@/components/dashboard/AdminPaymentGatewaysPanel';
+import { AdminAuctionsPanel } from '@/components/dashboard/AdminAuctionsPanel';
 import { AdminBroadcastPanel } from '@/components/dashboard/AdminBroadcastPanel';
+import { AdminSupportPanel } from '@/components/dashboard/AdminSupportPanel';
 import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
+import { OrganizationCases } from '@/components/dashboard/OrganizationPanel';
 import { ContentManagementPanel, SystemSettingsPanel } from '@/components/dashboard/ContentManagementPanel';
 
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
@@ -43,10 +53,8 @@ import { ComingSoonNotice } from '@/components/ui/coming-soon';
 import { useAuth } from '@/stores/auth';
 import { useNavigation } from '@/stores/navigation';
 import {
-  Users, Car, FileText,
-  LayoutDashboard, Store, Building2, Settings, ClipboardList,
-  CheckCircle, XCircle, Clock, Shield,
-  UserCog, ArrowLeftRight, Loader2, ChevronDown, Flame, Sparkles, Bell
+  CheckCircle, XCircle, Clock, Shield, Search, UserCog, ArrowLeftRight, Loader2,
+  ChevronDown, Flame, Sparkles, ChevronLeft, ArrowLeft, BellRing
 } from 'lucide-react';
 
 function ListingApprovalMenu({
@@ -120,12 +128,17 @@ export function AdminDashboardPage() {
   const currentUser = useAuth((state) => state.currentUser);
   const hasHydrated = useAuth((state) => state._hasHydrated);
   const canManage = hasHydrated && currentUser?.role === 'admin';
-  const [activeTab, setActiveTab] = useState('dashboard');
-  const activeTabRef = useRef('dashboard');
+  const [summaryRevision, setSummaryRevision] = useState(0);
+  const [sectionQuery, setSectionQuery] = useState('');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useDashboardSection('admin-dashboard');
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
   const roleController = useRef<AbortController | null>(null);
   const roleVersion = useRef(0);
   const listingController = useRef<AbortController | null>(null);
   const changeTab = (value: string) => {
+    setSectionQuery('');
     activeTabRef.current = value;
     setActiveTab(value);
   };
@@ -241,6 +254,7 @@ export function AdminDashboardPage() {
     setListingActionId(id);
     try {
       await approveVehicleListing(id, campaign);
+      setSummaryRevision((value) => value + 1);
       setPendingListings((items) => items.filter((item) => item.id !== id));
       if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
         setListingCursorUrl(listingNext || listingPrevious);
@@ -265,6 +279,7 @@ export function AdminDashboardPage() {
     setListingActionId(id);
     try {
       await rejectVehicleListing(id, reason);
+      setSummaryRevision((value) => value + 1);
       setRejectId(null);
       setPendingListings((items) => items.filter((item) => item.id !== id));
       if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
@@ -300,18 +315,9 @@ export function AdminDashboardPage() {
   };
 
 
-  const tabs = [
-    { value: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
-    { value: 'users', label: 'کاربران', icon: Users },
-    { value: 'listings', label: 'آگهی‌ها', icon: Car },
-    { value: 'dealers', label: 'نمایندگی‌ها', icon: Store },
-    { value: 'galleries', label: 'نمایشگاه‌ها', icon: Building2 },
-    { value: 'services', label: 'خدمات', icon: ClipboardList },
-    { value: 'role-requests', label: 'درخواست نقش', icon: UserCog },
-    { value: 'broadcasts', label: 'اعلان همگانی', icon: Bell },
-    { value: 'content', label: 'مدیریت محتوا', icon: FileText },
-    { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
-  ];
+  const activeSection = adminSections.find(({ value }) => value === activeTab);
+  const search = sectionQuery.trim().replace(/\u200c/g, ' ');
+  const sectionMatches = search ? adminSections.filter(({ label }) => label.replace(/\u200c/g, ' ').includes(search)) : [];
 
   if (!hasHydrated) {
     return <div role="status" className="p-8 text-center text-muted-foreground">در حال بررسی دسترسی مدیر...</div>;
@@ -321,101 +327,115 @@ export function AdminDashboardPage() {
   }
 
   return (
-    <div className="py-8 px-4">
-      <div className="max-w-7xl mx-auto">
-        {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
-          <div className="flex items-center gap-4">
-            <Avatar className="size-11">
-              <AvatarFallback className="bg-gradient-brand text-white text-sm font-bold">
-                <Shield className="size-5" />
-              </AvatarFallback>
-            </Avatar>
-            <div>
-              <h1 className="text-xl font-bold">پنل مدیریت آزاد گذر</h1>
-              <p className="text-sm text-muted-foreground">{currentUser?.name || 'مدیر سیستم'}</p>
+    <Tabs dir="rtl" orientation="vertical" value={activeTab} onValueChange={changeTab}
+      className="min-h-screen gap-0 bg-[#f7f4ef] text-[#25211e] lg:flex-row">
+      <aside className={cn('sticky top-0 hidden h-dvh shrink-0 flex-col bg-[#302218] text-white motion-safe:transition-[width] lg:flex',
+        sidebarCollapsed ? 'w-[84px]' : 'w-[264px]')}>
+        <button type="button" onClick={() => navigateTo('home')} aria-label="صفحه اصلی آزادگذر"
+          className="flex h-20 shrink-0 items-center gap-3 border-b border-white/10 px-4">
+          <span className="rounded-lg bg-white p-1.5"><BrandLogo className={sidebarCollapsed ? 'w-10' : 'w-16'} /></span>
+          {!sidebarCollapsed && <span className="whitespace-nowrap font-black">مدیریت آزادگذر</span>}
+        </button>
+        <TabsList aria-label="منوی مدیریت" className="flex h-auto w-full flex-1 flex-col items-stretch justify-start gap-1 overflow-y-auto rounded-none bg-transparent p-3">
+          {adminSections.map(({ value, label, icon: Icon, upcoming }) => (
+            <TabsTrigger key={value} value={value} title={sidebarCollapsed ? label + (upcoming ? ' · به‌زودی' : '') : undefined} aria-label={label}
+              className={cn('h-auto min-h-11 flex-none justify-start gap-3 rounded-xl border border-transparent px-3 text-white/80 hover:bg-white/10 data-[state=active]:border-[#b58a50]/60 data-[state=active]:bg-[#f7f4ef] data-[state=active]:font-bold data-[state=active]:text-[#302218]',
+                sidebarCollapsed && 'justify-center')}>
+              <Icon className="size-[18px] shrink-0" />
+              {!sidebarCollapsed && <>
+                <span className="flex-1 text-start">{label}</span>
+                {upcoming && <span className="rounded-full bg-[#b58a50]/20 px-1.5 py-0.5 text-[10px]">به‌زودی</span>}
+              </>}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <div className="border-t border-white/10 p-3">
+          <button type="button" onClick={() => setSidebarCollapsed((value) => !value)}
+            aria-label={sidebarCollapsed ? 'باز کردن نوار کناری' : 'جمع کردن نوار کناری'}
+            aria-expanded={!sidebarCollapsed}
+            className="flex w-full items-center justify-center rounded-xl border border-white/15 p-2 hover:bg-white/10">
+            <ChevronLeft className={cn('size-5', !sidebarCollapsed && 'rotate-180')} />
+          </button>
+        </div>
+      </aside>
+      <div className="min-w-0 flex-1">
+        <header className="sticky top-0 z-30 border-b border-[#302218]/10 bg-[#fffefc]/95 backdrop-blur">
+          <div className="flex min-h-20 flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6 lg:px-8">
+            <AdminMobileMenu activeSection={activeTab} onSelect={changeTab} onHome={() => navigateTo('home')} />
+            <div className="relative min-w-[9rem] max-w-xl flex-1"
+              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSectionQuery(''); }}
+              onKeyDown={(event) => { if (event.key === 'Escape') setSectionQuery(''); }}>
+              <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-[#786f68]" />
+              <Input type="search" value={sectionQuery} onChange={(event) => setSectionQuery(event.target.value)}
+                aria-label="جست‌وجوی بخش‌های پنل" placeholder="جست‌وجوی بخش‌های پنل…"
+                className="h-11 border-[#302218]/10 bg-[#f7f4ef] pr-9 focus-visible:ring-[#b58a50]" />
+              {search && <div className="absolute inset-x-0 top-full mt-2 max-h-64 overflow-y-auto rounded-xl border border-[#302218]/10 bg-white p-2 shadow-lg">
+                {sectionMatches.length ? sectionMatches.map(({ value, label }) => (
+                  <button key={value} type="button" onClick={() => changeTab(value)} className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-[#f7f4ef]">{label}</button>
+                )) : <p role="status" className="p-2 text-sm text-muted-foreground">بخشی پیدا نشد.</p>}
+                <p className="border-t px-3 py-2 text-xs text-muted-foreground">جست‌وجوی سراسری کاربران و آگهی‌ها · به‌زودی</p>
+              </div>}
+            </div>
+            <div className="ms-auto flex items-center gap-2 sm:gap-3">
+              <time className="hidden text-xs text-[#786f68] xl:block" dateTime={new Date().toISOString()}>
+                {new Intl.DateTimeFormat('fa-IR', { dateStyle: 'long', timeZone: 'Asia/Tehran' }).format(new Date())}
+              </time>
+              <NotificationPanel />
+              <Button variant="outline" size="sm" aria-label="هشدار خودرو" onClick={() => navigateTo('listing-alerts')}><BellRing className="size-4" /><span className="hidden sm:inline">هشدار خودرو</span></Button>
+              <div className="hidden items-center gap-2 border-s border-[#302218]/10 ps-3 md:flex">
+                <Avatar className="size-9"><AvatarFallback className="bg-[#302218] text-white"><Shield className="size-4" /></AvatarFallback></Avatar>
+                <div><p className="max-w-32 truncate text-sm font-bold">{currentUser?.name || 'مدیر سیستم'}</p><p className="text-xs text-[#786f68]">مدیر سامانه</p></div>
+              </div>
+              <Button variant="ghost" size="icon" aria-label="صفحه اصلی" onClick={() => navigateTo('home')}><ArrowLeft className="size-4" /></Button>
             </div>
           </div>
-          <NotificationPanel />
-        </div>
-        <p className="mb-6 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-          صف‌های زیر داده واقعی را نشان می‌دهند. آمار کل کاربران، بازدید و درآمد تا زمان راه‌اندازی گزارش‌گیری قابل اتکا نمایش داده نمی‌شود.
-        </p>
-
-        {/* Tabs */}
-        <Tabs dir="rtl" value={activeTab} onValueChange={changeTab}>
-          <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <TabsTrigger key={tab.value} value={tab.value} aria-label={tab.label} className="gap-1.5 whitespace-nowrap">
-                    <Icon className="size-4" />
-                    <span className="hidden lg:inline">{tab.label}</span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </div>
+        </header>
+        <div className="mx-auto max-w-[1500px] px-4 py-5 sm:px-6 lg:p-8">
+          <p className="text-sm text-[#786f68]">مرکز کنترل آزادگذر</p>
+          <h1 className="mt-1 text-2xl font-black text-[#302218] sm:text-3xl">{activeSection?.label}</h1>
+          {activeSection?.upcoming && <TabsContent value={activeSection.value} className="mt-6">
+            <ComingSoonNotice title={activeSection.label} detail={activeSection.upcoming} />
+          </TabsContent>}
 
           {/* Dashboard Tab */}
           <TabsContent value="dashboard" className="mt-6">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Request queues */}
-              <Card className="lg:col-span-2">
-                <CardHeader>
-                  <CardTitle className="text-lg flex items-center gap-2">
-                    <Clock className="size-5" />
-                    مدیریت کاربران
-                  </CardTitle>
+            <AdminOverview onSelect={changeTab} revision={summaryRevision}>
+              <Card className="min-w-0 gap-3 border-[#302218]/10 bg-[#fffefc]">
+                <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2"><Clock className="size-4 text-[#9c6f37]" />نیازمند تصمیم</CardTitle>
+                  <Button variant="link" size="sm" onClick={() => changeTab('listings')}>مشاهده همه</Button>
                 </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground leading-7">برای جست‌وجوی سریع موبایل، فیلتر نقش و وضعیت، تب «کاربران» را باز کنید. رویداد ساختگی نمایش داده نمی‌شود.</p>
+                <CardContent className="px-3">
+                  {listingsLoading && <div className="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />در حال دریافت...</div>}
+                  {listingsError && <div role="alert" className="p-6 text-center text-sm text-red-700">{listingsError} <Button size="sm" variant="outline" onClick={() => void loadPendingListings(null)}>تلاش دوباره</Button></div>}
+                  {!listingsLoading && !listingsError && pendingListings.length === 0 && <div className="p-6 text-center text-sm text-muted-foreground">آگهی در انتظار تأیید نیست.</div>}
+                  {!listingsLoading && pendingListings.slice(0, 3).map((v, i) => (
+                    <div key={v.id}>
+                      <div className="flex items-center gap-3 p-3">
+                        <OptimizedImage src={pendingListingImageUrl(v)} alt={v.brand_name} width={96} height={72} sizes="48px" className="w-12 h-9 rounded-lg object-cover shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium line-clamp-1">{v.brand_name} {v.model_name}</p>
+                          <p className="text-xs text-muted-foreground">{v.owner_name}</p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <ListingApprovalMenu
+                            listing={v}
+                            compact
+                            disabled={listingActionId !== null}
+                            loading={listingActionId === v.id}
+                            onApprove={handleListingApprove}
+                          />
+                          <Button variant="ghost" size="icon" aria-label={`رد ${v.brand_name} ${v.model_name}`} className="size-7 text-danger" disabled={listingActionId !== null} onClick={() => openReject(v.id)}>
+                            <XCircle className="size-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      {i < Math.min(pendingListings.length, 3) - 1 && <Separator />}
+                    </div>
+                  ))}
                 </CardContent>
               </Card>
-
-              {/* Pending approvals */}
-              <div className="flex flex-col gap-6">
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-lg flex items-center gap-2">
-                      <Clock className="size-5 text-amber-600" />
-                      در انتظار تأیید (صفحهٔ جاری)
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    {listingsLoading && <div className="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />در حال دریافت...</div>}
-                    {listingsError && <div role="alert" className="p-6 text-center text-sm text-red-700">دریافت صف آگهی ناموفق بود.</div>}
-                    {!listingsLoading && !listingsError && pendingListings.length === 0 && <div className="p-6 text-center text-sm text-muted-foreground">آگهی در انتظار تأیید نیست.</div>}
-                    {pendingListings.slice(0, 3).map((v, i) => (
-                      <div key={v.id}>
-                        <div className="flex items-center gap-3 p-3">
-                          <OptimizedImage src={pendingListingImageUrl(v)} alt={v.brand_name} width={96} height={72} sizes="48px" className="w-12 h-9 rounded-lg object-cover shrink-0" />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium line-clamp-1">{v.brand_name} {v.model_name}</p>
-                            <p className="text-xs text-muted-foreground">{v.owner_name}</p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <ListingApprovalMenu
-                              listing={v}
-                              compact
-                              disabled={listingActionId !== null}
-                              loading={listingActionId === v.id}
-                              onApprove={handleListingApprove}
-                            />
-                            <Button variant="ghost" size="icon" aria-label={`رد ${v.brand_name} ${v.model_name}`} className="size-7 text-danger" disabled={listingActionId !== null} onClick={() => openReject(v.id)}>
-                              <XCircle className="size-4" />
-                            </Button>
-                          </div>
-                        </div>
-                        {i < Math.min(pendingListings.length, 3) - 1 && <Separator />}
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
-
-              </div>
-            </div>
+            </AdminOverview>
           </TabsContent>
 
           {/* Users Tab */}
@@ -613,10 +633,28 @@ export function AdminDashboardPage() {
             <AdminServiceRequestsPanel />
           </TabsContent>
 
+          <TabsContent value="transfers" className="mt-6">
+            <AdminServiceRequestsPanel initialType="transfer" initialStatus="" />
+          </TabsContent>
+          <TabsContent value="inspections" className="mt-6">
+            <AdminServiceRequestsPanel initialType="inspection" initialStatus="" />
+          </TabsContent>
+          <TabsContent value="magazine" className="mt-6">
+            <ContentManagementPanel resource="articles" />
+          </TabsContent>
+
+          <TabsContent value="newsletter" className="mt-6"><AdminNewsletterPanel /></TabsContent>
+          <TabsContent value="payment-gateways" className="mt-6"><AdminPaymentGatewaysPanel /></TabsContent>
+          <TabsContent value="auctions" className="mt-6"><AdminAuctionsPanel /></TabsContent>
+          <TabsContent value="complaints" className="mt-6"><OrganizationCases reviewer /></TabsContent>
+          <TabsContent value="support" className="mt-6"><AdminSupportPanel /></TabsContent>
           <TabsContent value="broadcasts" className="mt-6"><AdminBroadcastPanel /></TabsContent>
 
           <TabsContent value="content" className="mt-6">
             <ContentManagementPanel />
+          </TabsContent>
+          <TabsContent value="homepage-slides" className="mt-6">
+            <ContentManagementPanel resource="banners" />
           </TabsContent>
 
           {/* Admin Settings Tab */}
@@ -634,8 +672,8 @@ export function AdminDashboardPage() {
               </CardContent>
             </Card>
           </TabsContent>
-        </Tabs>
+        </div>
       </div>
-    </div>
+    </Tabs>
   );
 }

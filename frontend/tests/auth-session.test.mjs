@@ -5,34 +5,79 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
 const require = createRequire(import.meta.url);
-function load(path, mocks = {}) {
+function load(path, mocks = {}, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, console, require: (name) => mocks[name] ?? require(name) });
+  vm.runInNewContext(code, { exports, console, ...globals, require: (name) => mocks[name] ?? require(name) });
   return exports;
 }
 function deferred() { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; }
 class ApiError extends Error { constructor(message, status) { super(message); this.status=status; } }
-function harness(backend = {}) {
+function harness(backend = {}, globals = {}) {
   let version = 1, token = 'refresh';
-  const api = { ApiError, getAuthSessionVersion: () => version, getRefreshToken: () => token };
+  const api = { ApiError, getAuthSessionVersion: () => version, getRefreshToken: () => token, REFRESH_TOKEN_KEY: 'azadgozar-refresh-token' };
   const noop = { getState: () => ({ reset() {} }) };
-  const auth = load('../src/stores/auth.ts', {
+  const module = load('../src/stores/auth.ts', {
     '@/lib/api': api,
     '@/lib/account-api': { clearSession: () => { version++; token=null; }, ...backend },
     '@/stores/favorites': { useFavorites: noop }, '@/stores/notifications': { useNotifications: noop },
     'zustand/middleware': { persist: (initializer) => initializer },
-  }).useAuth;
+  }, globals);
+  const auth = module.useAuth;
   auth.setState({ currentUser: { id: 1, role: 'buyer' }, isAuthenticated: true });
-  return { auth, switchAccount() { version++; token='second-refresh'; auth.setState({ currentUser: { id: 2 }, isAuthenticated: true }); } };
+  return { auth, subscribe: module.subscribeAuthSessionChanges, getToken: () => token, externalTokens(value) { version++; token=value; },
+    switchAccount() { version++; token='second-refresh'; auth.setState({ currentUser: { id: 2 }, isAuthenticated: true }); } };
 }
 test('delayed session refresh cannot restore a logged-out account', async () => {
   const pending = deferred(); const { auth } = harness({ fetchCurrentUser: () => pending.promise });
   const request = auth.getState().refreshSession(); auth.getState().logout();
   pending.resolve({ id: 1 }); await request;
   assert.equal(auth.getState().currentUser, null); assert.equal(auth.getState().isAuthenticated, false);
+});
+
+function storageWindow() {
+  const listeners = new Map();
+  const localStorage = {};
+  return { localStorage, listeners, addEventListener: (name, listener) => listeners.set(name, listener),
+    removeEventListener: (name, listener) => { if (listeners.get(name) === listener) listeners.delete(name); } };
+}
+
+test('logout in another tab clears the current private identity without restoring it', () => {
+  const window = storageWindow();
+  const { auth, subscribe, externalTokens } = harness({}, { window });
+  const stop = subscribe(); externalTokens(null);
+  window.listeners.get('storage')({ key: 'azadgozar-refresh-token', storageArea: window.localStorage });
+  assert.equal(auth.getState().currentUser, null);
+  assert.equal(auth.getState().isAuthenticated, false);
+  stop(); assert.equal(window.listeners.size, 0);
+});
+
+test('another tab changing account clears old data before loading the server identity and preserves shared tokens', async () => {
+  const window = storageWindow(), pending = deferred();
+  const { auth, subscribe, externalTokens, getToken } = harness({ fetchCurrentUser: () => pending.promise }, { window });
+  const stop = subscribe(); externalTokens('new-tab-token');
+  window.listeners.get('storage')({ key: 'azadgozar-refresh-token', storageArea: window.localStorage });
+  assert.equal(auth.getState().currentUser, null);
+  assert.equal(getToken(), 'new-tab-token');
+  pending.resolve({ id: 2, role: 'seller' }); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(auth.getState().currentUser.id, 2);
+  assert.equal(auth.getState().currentUser.role, 'seller');
+  assert.equal(auth.getState().isLoading, false);
+  assert.equal(getToken(), 'new-tab-token'); stop();
+});
+
+test('unrelated storage and access-token rotation do not reset the account', () => {
+  const window = storageWindow();
+  const { auth, subscribe } = harness({}, { window });
+  const stop = subscribe();
+  for (const key of ['azadgozar-access-token', 'azadgozar-auth', 'comparison']) {
+    window.listeners.get('storage')({ key, storageArea: window.localStorage });
+    assert.equal(auth.getState().currentUser.id, 1);
+  }
+  window.listeners.get('storage')({ key: 'azadgozar-refresh-token', storageArea: {} });
+  assert.equal(auth.getState().currentUser.id, 1); stop();
 });
 test('failed old refresh cannot log out the next account', async () => {
   const pending = deferred(); const { auth, switchAccount } = harness({ fetchCurrentUser: () => pending.promise });
@@ -58,6 +103,9 @@ test('dashboard routes require the matching role while business members retain a
   assert.equal(dashboardAccess('admin-dashboard', { role: 'buyer' }), false);
   assert.equal(dashboardAccess('expert-dashboard', null), false);
   assert.equal(dashboardAccess('expert-dashboard', { role: 'expert' }), true);
+  assert.equal(dashboardAccess('smart-id-dashboard', { role: 'smart_id_operator' }), true);
+  assert.equal(dashboardAccess('smart-id-dashboard', { role: 'buyer' }), false);
+  assert.equal(dashboardAccess('smart-id', null), true);
   assert.equal(dashboardAccess('org-panel', { role: 'free_zone_supervisor' }), true);
   assert.equal(dashboardAccess('gallery-dashboard', { role: 'buyer', businessAccess: { id: 1 } }), true);
   assert.equal(dashboardAccess('buy', null), true);

@@ -433,9 +433,10 @@ export function fetchAdminPendingListings(input: {
   });
 }
 
-export async function fetchVehicleListing(id: number): Promise<VehicleListing> {
+export async function fetchVehicleListing(id: number, signal?: AbortSignal): Promise<VehicleListing> {
   return apiRequest<VehicleListing>(`/catalog/listings/${id}/`, {
     authenticated: true,
+    signal,
   });
 }
 

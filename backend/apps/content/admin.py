@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.utils import timezone
 from django.core.files.uploadedfile import UploadedFile
 
 from apps.content.models import (
@@ -14,6 +15,7 @@ from apps.content.models import (
     TeamMember,
     SupportConversation,
     SupportMessage,
+    SupportReplySms,
 )
 from apps.image_processing import InvalidImageUpload, compress_uploaded_image
 
@@ -25,20 +27,42 @@ MAX_EDUCATIONAL_VIDEO_BYTES = 500 * 1024 * 1024
 class SupportMessageInline(admin.TabularInline):
     model = SupportMessage
     extra = 1
-    fields = ("sender", "text", "created_at")
-    readonly_fields = ("created_at",)
+    fields = ("sender", "text", "created_at", "reply_sms_result")
+    readonly_fields = ("created_at", "reply_sms_result")
+
+    @admin.display(description="وضعیت پیامک پاسخ")
+    def reply_sms_result(self, message):
+        if not message or not message.pk:
+            return "—"
+        try:
+            return message.reply_sms.get_status_display()
+        except SupportReplySms.DoesNotExist:
+            return "—"
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("reply_sms")
 
 
 @admin.register(SupportConversation)
 class SupportConversationAdmin(admin.ModelAdmin):
-    list_display = ("public_id", "user", "guest_id", "status", "updated_at")
+    list_display = ("public_id", "user", "contact_name", "contact_phone", "status", "updated_at")
     list_filter = ("status", "updated_at")
-    search_fields = ("user__phone_number", "user__first_name", "user__last_name", "messages__text")
-    readonly_fields = ("public_id", "user", "guest_id", "created_at", "updated_at")
+    search_fields = ("user__phone_number", "user__first_name", "user__last_name", "contact_name", "contact_phone", "messages__text")
+    readonly_fields = ("public_id", "user", "guest_id", "contact_name", "contact_phone", "created_at", "updated_at", "closed_at", "closed_by")
     inlines = (SupportMessageInline,)
 
     def has_add_permission(self, request):
         return False
+
+    def save_model(self, request, obj, form, change):
+        if obj.status == 'closed' and obj.closed_at is None:
+            obj.closed_at = timezone.now()
+            obj.closed_by = request.user
+        elif obj.status != 'closed':
+            obj.closed_at = None
+            obj.closed_by = None
+            obj.closing_note = ''
+        super().save_model(request, obj, form, change)
 
 
 class EducationalVideoAdminForm(forms.ModelForm):

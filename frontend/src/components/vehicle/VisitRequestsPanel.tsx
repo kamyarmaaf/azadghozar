@@ -16,7 +16,7 @@ import {
   type ListingVisitRequest,
   type VisitRequestStatus,
 } from '@/lib/visit-request-api';
-import { toPersianNumber } from '@/lib/utils';
+import { useCursorPage } from '@/hooks/use-cursor-page';
 import { useNavigation } from '@/stores/navigation';
 
 const statusColors: Record<VisitRequestStatus, string> = {
@@ -34,38 +34,20 @@ export function VisitRequestsPanel({ mode }: { mode: 'mine' | 'managed' }) {
 
 function VisitRequestsContent({ mode }: { mode: 'mine' | 'managed' }) {
   const navigateTo = useNavigation((state) => state.navigateTo);
-  const [items, setItems] = useState<ListingVisitRequest[]>([]);
-  const [nextUrl, setNextUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const fetchPage = useCallback(async (url: string | null, signal: AbortSignal) => mode === 'mine'
+    ? fetchMyListingVisitRequests(url, signal) : fetchManagedListingVisitRequests(url, signal), [mode]);
+  const { items, setItems, next, previous, loading, error: listError, reload, reset, changePage } = useCursorPage(fetchPage);
   const [mutatingId, setMutatingId] = useState('');
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
+  const error = actionError || listError;
   const actionLock = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [review, setReview] = useState<{ item: ListingVisitRequest; status: Exclude<VisitRequestStatus, 'pending'> } | null>(null);
   const [note, setNote] = useState('');
   const openReview = (item: ListingVisitRequest, status: Exclude<VisitRequestStatus, 'pending'>) => {
     setReview({ item, status }); setNote(item.owner_note); setError('');
   };
-
-  const load = useCallback(async (next: string | null = null) => {
-    setLoading(true);
-    try {
-      const response = mode === 'mine'
-        ? await fetchMyListingVisitRequests(next)
-        : await fetchManagedListingVisitRequests(next);
-      setItems((current) => (next ? [...current, ...response.results] : response.results));
-      setNextUrl(response.next);
-      setError('');
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'دریافت درخواست‌های بازدید انجام نشد.');
-    } finally {
-      setLoading(false);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
 
   const updateItem = async (
     item: ListingVisitRequest,
@@ -84,42 +66,29 @@ function VisitRequestsContent({ mode }: { mode: 'mine' | 'managed' }) {
       const updated = mode === 'mine'
         ? await cancelMyListingVisitRequest(item.id)
         : await updateManagedListingVisitRequest(item.id, status, ownerNote);
+      if (!mounted.current) return;
       setReview(null);
       setItems((current) => current.map((currentItem) => (
         currentItem.id === updated.id ? updated : currentItem
       )));
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'تغییر وضعیت انجام نشد.');
+      if (mounted.current) setError(requestError instanceof Error ? requestError.message : 'تغییر وضعیت انجام نشد.');
     } finally {
       actionLock.current = false;
-      setMutatingId('');
+      if (mounted.current) setMutatingId('');
     }
   };
 
-  if (loading && items.length === 0) {
-    return <div className="flex items-center justify-center gap-2 p-10 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت درخواست‌های بازدید...</div>;
-  }
-
-  if (error && items.length === 0) {
-    return <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}<Button size="sm" variant="outline" className="mr-3" onClick={() => void load()}>تلاش دوباره</Button></div>;
-  }
-
-  if (items.length === 0) {
-    return (
-      <Card>
-        <CardContent className="p-10 text-center">
-          <CalendarDays className="mx-auto mb-3 size-12 text-muted-foreground/35" />
-          <p className="font-medium">درخواست بازدیدی وجود ندارد</p>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {mode === 'mine' ? 'درخواست‌هایی که برای خودروها ثبت کنید اینجا نمایش داده می‌شوند.' : 'درخواست خریداران برای آگهی‌های شما اینجا نمایش داده می‌شود.'}
-          </p>
-        </CardContent>
-      </Card>
-    );
-  }
+  const pagination = <nav aria-label="صفحه‌بندی درخواست‌های بازدید" className="flex justify-between gap-3">
+    <Button variant="outline" disabled={!previous || loading || Boolean(mutatingId)} onClick={() => changePage(previous)}>قبلی</Button>
+    <Button variant="outline" disabled={!next || loading || Boolean(mutatingId) || Boolean(listError)} onClick={() => changePage(next)}>بعدی</Button>
+  </nav>;
+  if (loading) return <section aria-label="درخواست‌های بازدید" className="space-y-4"><p role="status" className="flex items-center gap-2 p-10 text-sm"><Loader2 className="size-5 animate-spin" />در حال دریافت درخواست‌های بازدید...</p>{pagination}</section>;
+  if (listError) return <section aria-label="درخواست‌های بازدید" className="space-y-4"><p role="alert" className="text-sm text-red-700">{listError}</p><Button variant="outline" onClick={reload}>تلاش دوباره</Button><Button variant="ghost" onClick={reset}>بازگشت به صفحه اول</Button>{pagination}</section>;
+  if (!items.length) return <section aria-label="درخواست‌های بازدید" className="space-y-4"><Card><CardContent className="p-10 text-center"><CalendarDays className="mx-auto mb-3 size-12 text-muted-foreground/35" /><p className="font-medium">درخواست بازدیدی وجود ندارد</p></CardContent></Card>{pagination}</section>;
 
   return (
-    <div className="space-y-3">
+    <section aria-label="درخواست‌های بازدید" className="space-y-3">
       <Dialog open={review !== null} onOpenChange={(open) => { if (!open && !mutatingId) setReview(null); }}>
         <DialogContent dir="rtl">
           <DialogHeader><DialogTitle>ثبت نتیجه درخواست بازدید</DialogTitle><DialogDescription>{review?.item.listing_title}</DialogDescription></DialogHeader>
@@ -183,13 +152,7 @@ function VisitRequestsContent({ mode }: { mode: 'mine' | 'managed' }) {
         );
       })}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {nextUrl && (
-        <div className="text-center">
-          <Button variant="outline" disabled={loading} onClick={() => void load(nextUrl)}>
-            {loading ? <Loader2 className="size-4 animate-spin" /> : `نمایش ${toPersianNumber(20)} مورد بعدی`}
-          </Button>
-        </div>
-      )}
-    </div>
+      {pagination}
+    </section>
   );
 }

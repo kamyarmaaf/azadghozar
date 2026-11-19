@@ -24,3 +24,7 @@ backend/media/
 
 frontend-wrapper-backup-*/
 root-files-backup-*/
+
+# Operational backups/reports may contain private data.
+artifacts/ops/
+backend/artifacts/ops/

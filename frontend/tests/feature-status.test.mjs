@@ -18,9 +18,12 @@ test('unfinished routes are explicitly labelled and render the safe placeholder'
     assert.equal(isUpcomingPage(page), true);
     assert.ok(feature.title && feature.detail);
     const quoted = page.includes('-') ? `'${page}'` : page;
-    assert.ok(router.includes(`${quoted}: ComingSoonPage,`), `${page} must not render demo data`);
+    const component = page === 'auction' ? 'AuctionPage' : 'ComingSoonPage';
+    assert.ok(router.includes(`${quoted}: ${component},`), `${page} must render its preview`);
   }
-  for (const page of ['buy', 'sell', 'services', 'buyer-dashboard', 'gallery-dashboard']) {
+  assert.match(router, /tariffs: TariffsPage/);
+  assert.match(router, /'smart-id': SmartVehicleIDPage/);
+  for (const page of ['buy', 'sell', 'services', 'buyer-dashboard', 'gallery-dashboard', 'tariffs', 'smart-id']) {
     assert.equal(isUpcomingPage(page), false, `${page} must remain usable`);
   }
 });
@@ -28,6 +31,7 @@ test('unfinished routes are explicitly labelled and render the safe placeholder'
 test('campaign listings offer access past the first page without a 100-item request', () => {
   const page = readFileSync(join(root, 'src/components/vehicle/ListingCampaignPage.tsx'), 'utf8');
   const header = readFileSync(join(root, 'src/components/layout/Header.tsx'), 'utf8');
+  const home = readFileSync(join(root, 'src/components/home/HomePage.tsx'), 'utf8');
   const router = readFileSync(join(root, 'src/components/AppShell.tsx'), 'utf8');
   assert.match(page, /const CAMPAIGN_PAGE_SIZE = 24/);
   assert.match(page, /page: currentPage,/);
@@ -35,7 +39,8 @@ test('campaign listings offer access past the first page without a 100-item requ
   assert.match(page, /currentPage >= totalPages/);
   assert.match(page, /instantSale: isInstant \? true : undefined/);
   assert.match(page, /specialSale: isInstant \? undefined : true/);
-  assert.match(header, /pageId: 'instant-sale'/);
+  // The simplified purchase menu keeps special sale; instant sale is linked from home.
+  assert.match(home, /navigateTo\('instant-sale'\)/);
   assert.match(header, /pageId: 'special-sale'/);
   assert.match(router, /'instant-sale': InstantSalePage/);
   assert.match(router, /'special-sale': SpecialSalePage/);

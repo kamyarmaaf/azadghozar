@@ -6,6 +6,13 @@ import ts from 'typescript';
 const source = readFileSync(new URL('../src/lib/request-timeout.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
 const { withRequestTimeout } = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
+
+test('network failure has a readable message while caller cancellation stays an abort', async () => {
+  await assert.rejects(
+    withRequestTimeout(async () => { throw new TypeError('Failed to fetch'); }, 100),
+    /ارتباط با سرور برقرار نشد/,
+  );
+});
 const pending = signal => new Promise((resolve, reject) => {
   if (signal.aborted) reject(signal.reason);
   else signal.addEventListener('abort', () => reject(signal.reason), { once: true });

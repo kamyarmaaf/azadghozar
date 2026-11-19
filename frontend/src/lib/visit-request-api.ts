@@ -25,13 +25,16 @@ export interface ListingVisitRequest {
   updated_at: string;
 }
 
-function apiPathFromPageUrl(url: string): string {
-  const parsed = new URL(url, API_BASE_URL);
-  const apiPrefix = new URL(API_BASE_URL).pathname.replace(/\/$/, '');
-  const pathname = parsed.pathname.startsWith(apiPrefix)
-    ? parsed.pathname.slice(apiPrefix.length)
-    : parsed.pathname;
-  return `${pathname}${parsed.search}`;
+function visitPagePath(url: string | null | undefined, mode: 'mine' | 'managed'): string {
+  const path = `/service-requests/visits/${mode}/`;
+  if (!url) return `${path}?page_size=20`;
+  const base = new URL(API_BASE_URL);
+  const parsed = new URL(url, base);
+  if (parsed.origin !== base.origin || parsed.pathname !== `${base.pathname.replace(/\/$/, '')}${path}`) {
+    throw new Error('نشانی صفحه درخواست‌های بازدید نامعتبر است.');
+  }
+  parsed.searchParams.set('page_size', '20');
+  return `${path}${parsed.search}`;
 }
 
 export function fetchVisitAvailability(listingId: number, date: string) {
@@ -61,10 +64,10 @@ export function createListingVisitRequest(input: {
   });
 }
 
-export function fetchMyListingVisitRequests(nextUrl?: string | null) {
+export function fetchMyListingVisitRequests(nextUrl?: string | null, signal?: AbortSignal) {
   return apiRequest<CursorPage<ListingVisitRequest>>(
-    nextUrl ? apiPathFromPageUrl(nextUrl) : '/service-requests/visits/mine/?page_size=20',
-    { authenticated: true },
+    visitPagePath(nextUrl, 'mine'),
+    { authenticated: true, signal },
   );
 }
 
@@ -75,10 +78,10 @@ export function cancelMyListingVisitRequest(id: string) {
   );
 }
 
-export function fetchManagedListingVisitRequests(nextUrl?: string | null) {
+export function fetchManagedListingVisitRequests(nextUrl?: string | null, signal?: AbortSignal) {
   return apiRequest<CursorPage<ListingVisitRequest>>(
-    nextUrl ? apiPathFromPageUrl(nextUrl) : '/service-requests/visits/managed/?page_size=20',
-    { authenticated: true },
+    visitPagePath(nextUrl, 'managed'),
+    { authenticated: true, signal },
   );
 }
 

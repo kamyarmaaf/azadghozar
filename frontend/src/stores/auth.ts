@@ -1,7 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
-import { ApiError, getAuthSessionVersion, getRefreshToken } from '@/lib/api';
+import { ApiError, getAuthSessionVersion, getRefreshToken, REFRESH_TOKEN_KEY } from '@/lib/api';
 import { persist } from 'zustand/middleware';
 import {
   claimReferralReward,
@@ -362,3 +362,23 @@ useAuth.subscribe((state, previous) => {
     useAuth.setState({ referral: defaultReferralState, pendingRoleChange: null });
   }
 });
+
+export function subscribeAuthSessionChanges() {
+  if (typeof window === 'undefined') return () => {};
+  const synchronize = (event: StorageEvent) => {
+    if (event.storageArea !== window.localStorage || (event.key !== null && event.key !== REFRESH_TOKEN_KEY)) return;
+    // Another tab owns this change. Clear this tab's private state without
+    // deleting the shared tokens, then obtain the actual identity from the API.
+    const token = getRefreshToken();
+    useAuth.setState({ currentUser: null, isAuthenticated: Boolean(token), isLoading: Boolean(token),
+      referral: defaultReferralState, pendingRoleChange: null });
+    if (token) {
+      const version = getAuthSessionVersion();
+      void useAuth.getState().refreshSession().finally(() => {
+        if (version === getAuthSessionVersion()) useAuth.setState({ isLoading: false });
+      });
+    }
+  };
+  window.addEventListener('storage', synchronize);
+  return () => window.removeEventListener('storage', synchronize);
+}

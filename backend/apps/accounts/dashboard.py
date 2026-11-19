@@ -1,7 +1,10 @@
 """Role-aware dashboard summaries backed by real application data."""
 
+from datetime import datetime, time, timedelta
+
 from django.db.models import Avg, BigIntegerField, Count, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncDate
+from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -148,29 +151,51 @@ class DashboardSummaryView(APIView):
             if not (user.is_staff or user.is_superuser):
                 raise PermissionDenied("Admin dashboard requires staff access.")
             payload["scope"] = "platform"
+            listing_statuses = (
+                VehicleListing.Status.ACTIVE,
+                VehicleListing.Status.PENDING,
+                VehicleListing.Status.REJECTED,
+            )
+            listing_counts = VehicleListing.objects.filter(status__in=listing_statuses).aggregate(
+                active_listing_count=Count("pk", filter=Q(status=VehicleListing.Status.ACTIVE)),
+                pending_listing_count=Count("pk", filter=Q(status=VehicleListing.Status.PENDING)),
+                rejected_listing_count=Count("pk", filter=Q(status=VehicleListing.Status.REJECTED)),
+            )
+            open_requests = ServiceRequest.objects.filter(status__in=OPEN_SERVICE_STATUSES).aggregate(
+                open_service_request_count=Count("pk"),
+                open_transfer_request_count=Count("pk", filter=Q(service_type=ServiceRequest.ServiceType.TRANSFER)),
+                open_inspection_request_count=Count("pk", filter=Q(service_type=ServiceRequest.ServiceType.INSPECTION)),
+            )
+            pending_businesses = BusinessProfile.objects.filter(
+                verification_status=BusinessProfile.VerificationStatus.PENDING,
+            ).aggregate(
+                pending_gallery_count=Count("pk", filter=Q(kind=BusinessProfile.Kind.GALLERY)),
+                pending_agency_count=Count("pk", filter=Q(kind=BusinessProfile.Kind.AGENCY)),
+            )
+            today = timezone.localdate()
+            first_day = today - timedelta(days=6)
+            join_counts = dict(
+                User.objects.filter(date_joined__gte=timezone.make_aware(
+                    datetime.combine(first_day, time.min)
+                ))
+                .annotate(day=TruncDate("date_joined"))
+                .values("day")
+                .annotate(count=Count("pk"))
+                .order_by("day")
+                .values_list("day", "count")
+            )
+            payload["user_growth"] = [
+                {"date": day.isoformat(), "count": join_counts.get(day, 0)}
+                for day in (first_day + timedelta(days=offset) for offset in range(7))
+            ]
             payload["metrics"] = {
                 "user_count": User.objects.count(),
-                "pending_listing_count": VehicleListing.objects.filter(
-                    status=VehicleListing.Status.PENDING
-                ).count(),
                 "pending_role_change_count": RoleChangeRequest.objects.filter(
                     status=RoleChangeRequest.Status.PENDING
                 ).count(),
-                "pending_gallery_count": BusinessProfile.objects.filter(
-                    kind=BusinessProfile.Kind.GALLERY,
-                    verification_status=(
-                        BusinessProfile.VerificationStatus.PENDING
-                    ),
-                ).count(),
-                "pending_agency_count": BusinessProfile.objects.filter(
-                    kind=BusinessProfile.Kind.AGENCY,
-                    verification_status=(
-                        BusinessProfile.VerificationStatus.PENDING
-                    ),
-                ).count(),
-                "open_service_request_count": ServiceRequest.objects.filter(
-                    status__in=OPEN_SERVICE_STATUSES
-                ).count(),
+                **listing_counts,
+                **pending_businesses,
+                **open_requests,
             }
             return Response(payload)
 

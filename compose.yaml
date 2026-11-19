@@ -56,6 +56,24 @@ services:
         condition: service_healthy
 
 
+  listing_alert_worker:
+    restart: unless-stopped
+    command: celery -A config worker -Q listing_alerts --loglevel=warning --concurrency=1
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  celery_beat:
+    restart: unless-stopped
+    command: celery -A config beat --loglevel=warning --schedule=/tmp/karvo-celerybeat
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   redis_data:

@@ -22,6 +22,7 @@ from apps.accounts.models import (
     ReferralPointEntry,
     RoleChangeRequest,
     User,
+    generate_referral_code,
 )
 from apps.accounts.serializers import (
     PasswordLoginSerializer,
@@ -45,6 +46,7 @@ from apps.accounts.services.otp import (
     request_otp,
     verify_otp,
 )
+from apps.accounts.services.referral_points import award_profile_completion_points
 
 
 def create_authentication_response(user: User) -> dict:
@@ -55,6 +57,17 @@ def create_authentication_response(user: User) -> dict:
         "refresh": str(refresh),
         "user": UserSerializer(user).data,
     }
+
+
+def create_signup_user(**fields) -> User:
+    for attempt in range(5):
+        code = generate_referral_code()
+        try:
+            with transaction.atomic():
+                return User.objects.create_user(referral_code=code, **fields)
+        except IntegrityError:
+            if attempt == 4 or not User.objects.filter(referral_code=code).exists():
+                raise
 
 
 class RoleChoicesView(APIView):
@@ -173,7 +186,7 @@ class SignupVerifyOTPView(APIView):
                             }
                         )
 
-                user = User.objects.create_user(
+                user = create_signup_user(
                     username=phone_number,
                     phone_number=phone_number,
                     role=role,
@@ -396,6 +409,7 @@ class SignupCompleteView(APIView):
                     )
                 )
 
+        award_profile_completion_points(request.user)
         payload: dict[str, object] = {
             "user": UserSerializer(request.user).data,
         }
@@ -609,7 +623,7 @@ class ReferralVerifyView(APIView):
         user = User.objects.filter(
             referral_code=code,
             is_active=True,
-        ).only("first_name", "last_name", "phone_number", "username").first()
+        ).only("first_name", "last_name").first()
 
         if user is None:
             return Response({"valid": False})
@@ -617,7 +631,7 @@ class ReferralVerifyView(APIView):
         return Response(
             {
                 "valid": True,
-                "referrer_name": user.display_name,
+                "referrer_name": user.get_full_name().strip() or "کاربر آزادگذر",
             }
         )
 
@@ -663,7 +677,7 @@ class ReferralPointsView(APIView):
         config = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
         entries = ReferralPointEntry.objects.filter(user=request.user)
         paginator = ReferralPointsPagination()
-        page = paginator.paginate_queryset(entries, request, view=self)
+        page = paginator.paginate_queryset(entries.exclude(points=0, referral__isnull=True), request, view=self)
         response = paginator.get_paginated_response([
             {"id": entry.id, "points": entry.points, "reason": entry.reason,
              "reason_label": entry.get_reason_display(), "created_at": entry.created_at}
@@ -671,9 +685,13 @@ class ReferralPointsView(APIView):
         ])
         response.data.update({
             "balance": entries.aggregate(total=Sum("points"))["total"] or 0,
+            "referral_code": request.user.referral_code,
             "referral_count": request.user.referral_rewards.count(),
             "inviter_points": config.referral_inviter_points,
             "invitee_points": config.referral_invitee_points,
+            "profile_completion_points": config.profile_completion_points,
+            "auction_purchase_points": config.auction_purchase_points,
+            "auction_sale_points": config.auction_sale_points,
             "redemption_enabled": False,
         })
         return response

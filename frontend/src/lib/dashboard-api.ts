@@ -5,6 +5,8 @@ export type DashboardMetricKey =
   | 'favorite_count'
   | 'service_request_count'
   | 'open_service_request_count'
+  | 'open_transfer_request_count'
+  | 'open_inspection_request_count'
   | 'listing_count'
   | 'active_listing_count'
   | 'pending_listing_count'
@@ -45,6 +47,7 @@ export interface DashboardSummary {
   role_label: string;
   scope: 'personal' | 'business' | 'assigned' | 'platform' | 'platform_read_only' | 'inspection_operations';
   metrics: Partial<Record<DashboardMetricKey, number>>;
+  user_growth?: { date: string; count: number }[];
   business: DashboardBusinessSummary | null;
 }
 

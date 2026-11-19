@@ -3,6 +3,7 @@ from io import BytesIO
 import pytest
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from PIL import Image
 
@@ -80,8 +81,12 @@ def test_signup_with_referral_creates_reward(
     otp_outbox,
     buyer_user,
     settings,
+    monkeypatch,
 ) -> None:
     settings.REFERRAL_REWARD_VALUE = 700_000
+    replacement = "AZ-AB23CD45"
+    candidates = iter([buyer_user.referral_code, replacement])
+    monkeypatch.setattr("apps.accounts.views.generate_referral_code", lambda: next(candidates))
     request_response = api_client.post(
         reverse("accounts:signup-request-otp"),
         {
@@ -104,6 +109,7 @@ def test_signup_with_referral_creates_reward(
 
     assert verify_response.status_code == 201
     referee = User.objects.get(phone_number="+989123334443")
+    assert referee.referral_code == replacement
     assert referee.referred_by == buyer_user
     reward = Referral.objects.get(
         referrer=buyer_user,
@@ -120,6 +126,22 @@ def test_signup_with_referral_creates_reward(
     repeated = api_client.post(reverse("accounts:signup-verify-otp"), {"phone_number": "09123334443", "otp": otp_outbox.latest_code("signup")}, format="json")
     assert repeated.status_code != 201
     assert ReferralPointEntry.objects.count() == 2
+
+
+@pytest.mark.django_db
+def test_referral_code_is_canonical_unique_and_returned_by_the_private_api(api_client, buyer_user):
+    user = User.objects.create_user(username="referral-uniqueness")
+    for invalid in (buyer_user.referral_code, buyer_user.referral_code.lower(), ""):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            User.objects.filter(pk=user.pk).update(referral_code=invalid)
+
+    response = api_client.get(reverse("accounts:referral-verify"), {"code": user.referral_code.lower()})
+    assert response.status_code == 200
+    assert response.data == {"valid": True, "referrer_name": "کاربر آزادگذر"}
+    api_client.force_authenticate(user=user)
+    points = api_client.get(reverse("accounts:referral-points"))
+    assert points.status_code == 200
+    assert points.data["referral_code"] == user.referral_code
 
 
 @pytest.mark.api
@@ -477,6 +499,7 @@ def test_verified_user_can_complete_profile_and_login_with_password(
     assert complete_response.status_code == 200
     assert complete_response.data["user"]["display_name"] == "علی محمدی"
     assert complete_response.data["user"]["profile_completed_at"]
+    assert buyer_user.referral_points.get(reason=ReferralPointEntry.Reason.PROFILE).points == 5
 
     api_client.force_authenticate(user=None)
     login_response = api_client.post(
@@ -891,10 +914,18 @@ def test_only_admin_can_change_referral_point_rules(api_client, buyer_user, staf
     from apps.operations.models import SiteSettings
     url = "/api/v1/operations/settings/"
     api_client.force_authenticate(buyer_user)
-    assert api_client.patch(url, {"referral_inviter_points": 9}, format="json").status_code == 403
+    assert api_client.patch(url, {"referral_inviter_points": 9, "auction_purchase_points": 999}, format="json").status_code == 403
     api_client.force_authenticate(staff_user)
     for value in (-1, 1001, 1.5):
         assert api_client.patch(url, {"referral_inviter_points": value}, format="json").status_code == 400
-    saved = api_client.patch(url, {"referral_inviter_points": 4, "referral_invitee_points": 5}, format="json")
+        assert api_client.patch(url, {"auction_purchase_points": value}, format="json").status_code == 400
+    saved = api_client.patch(
+        url,
+        {"referral_inviter_points": 4, "referral_invitee_points": 5, "auction_purchase_points": 25, "profile_completion_points": 0},
+        format="json",
+    )
     assert saved.status_code == 200
-    assert SiteSettings.objects.get(pk=1).referral_invitee_points == 5
+    config = SiteSettings.objects.get(pk=1)
+    assert config.referral_invitee_points == 5
+    assert config.auction_purchase_points == 25
+    assert config.profile_completion_points == 0

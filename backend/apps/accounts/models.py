@@ -5,6 +5,7 @@ from uuid import uuid4
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Trim, Upper
 
 
 REFERRAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -186,6 +187,12 @@ class User(AbstractUser):
     class Meta:
         verbose_name = "user"
         verbose_name_plural = "users"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(referral_code=Upper(Trim("referral_code"))) & ~Q(referral_code=""),
+                name="account_referral_code_canonical",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=("role", "is_active", "id"),
@@ -395,14 +402,30 @@ class ReferralPointEntry(models.Model):
     class Reason(models.TextChoices):
         INVITER = "inviter", "دعوت موفق"
         INVITEE = "invitee", "ثبت‌نام با کد دعوت"
+        PROFILE = "profile", "تکمیل پروفایل"
+        AUCTION_PURCHASE = "auction_purchase", "خرید تأییدشده در مزایده"
+        AUCTION_SALE = "auction_sale", "فروش تأییدشده در مزایده"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="referral_points")
-    referral = models.ForeignKey(Referral, on_delete=models.PROTECT, related_name="point_entries")
+    referral = models.ForeignKey(Referral, on_delete=models.PROTECT, related_name="point_entries", null=True, blank=True)
+    auction_result = models.ForeignKey("catalog.AuctionResult", on_delete=models.PROTECT, related_name="point_entries", null=True, blank=True)
     reason = models.CharField(max_length=16, choices=Reason.choices)
     points = models.PositiveIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ("-id",)
-        constraints = [models.UniqueConstraint(fields=("user", "referral", "reason"), name="unique_referral_point_award")]
+        constraints = [
+            models.UniqueConstraint(fields=("user", "referral", "reason"), name="unique_referral_point_award"),
+            models.UniqueConstraint(fields=("auction_result", "reason"), name="unique_auction_point_award"),
+            models.UniqueConstraint(fields=("user",), condition=Q(reason="profile"), name="unique_profile_point_award"),
+            models.CheckConstraint(
+                condition=(
+                    Q(reason__in=("inviter", "invitee"), referral__isnull=False, auction_result__isnull=True)
+                    | Q(reason="profile", referral__isnull=True, auction_result__isnull=True)
+                    | Q(reason__in=("auction_purchase", "auction_sale"), referral__isnull=True, auction_result__isnull=False)
+                ),
+                name="account_point_award_source",
+            ),
+        ]
         indexes = [models.Index(fields=("user", "-id"), name="account_point_history_idx")]

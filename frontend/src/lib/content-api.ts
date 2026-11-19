@@ -13,6 +13,7 @@ export interface ContentCategory {
 }
 
 export interface EducationalVideo {
+  image_alt: string;
   id: number;
   slug: string;
   title: string;
@@ -37,6 +38,7 @@ export interface FrequentlyAskedQuestion {
 }
 
 export interface Article {
+  image_alt: string;
   id: number;
   slug: string;
   title: string;
@@ -79,12 +81,12 @@ export function fetchContentCategories(kind: ContentKind) {
   return apiRequest<ContentCategory[]>(`/content/${kind}/categories/`);
 }
 
-export function fetchVideo(slug: string) {
-  return apiRequest<EducationalVideo>(`/content/videos/${encodeURIComponent(slug)}/`);
+export function fetchVideo(slug: string, signal?: AbortSignal) {
+  return apiRequest<EducationalVideo>(`/content/videos/${encodeURIComponent(slug)}/`, { signal });
 }
 
-export function fetchArticle(slug: string) {
-  return apiRequest<Article>(`/content/articles/${encodeURIComponent(slug)}/`);
+export function fetchArticle(slug: string, signal?: AbortSignal) {
+  return apiRequest<Article>(`/content/articles/${encodeURIComponent(slug)}/`, { signal });
 }
 
 export function contentImageUrl(url: string): string {

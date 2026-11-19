@@ -42,13 +42,14 @@ import {
   FileText,
   BadgeCheck,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 
 /* ------------------------------------------------------------------ */
 /*  Role definitions                                                  */
 /* ------------------------------------------------------------------ */
 const roles: {
   id: RegistrationAccountType;
-  icon: React.ElementType;
+  icon: LucideIcon;
   title: string;
   subtitle: string;
   color: string;
@@ -224,6 +225,8 @@ export function RegisterPage() {
   const [otpError, setOtpError] = useState(false);
   const [referralCode, setReferralCode] = useState('');
   const [referralVerified, setReferralVerified] = useState(false);
+  const [checkingReferral, setCheckingReferral] = useState(false);
+  const referralRequest = useRef<AbortController | null>(null);
   const [referralError, setReferralError] = useState('');
   const [referralName, setReferralName] = useState('');
   const [registrationError, setRegistrationError] = useState('');
@@ -232,68 +235,58 @@ export function RegisterPage() {
   const businessRegistration = isBusinessRegistration(selectedRole);
   const agencyRegistration = selectedRole === 'agency';
 
+  const verifyReferralCode = useCallback(async (value: string) => {
+    referralRequest.current?.abort();
+    setReferralVerified(false);
+    setReferralName('');
+    setReferralError('');
+    const code = value.trim();
+    if (code.length < 3 || code.length > 16) {
+      setCheckingReferral(false);
+      setReferralError('کد دعوت معتبر نیست');
+      return;
+    }
+    const controller = new AbortController();
+    referralRequest.current = controller;
+    setCheckingReferral(true);
+    try {
+      const result = await verifyReferralCodeApi(code, controller.signal);
+      if (controller.signal.aborted) return;
+      setReferralVerified(result.valid);
+      if (result.valid) setReferralName(result.referrerName || 'کاربر آزادگذر');
+      else setReferralError('کد دعوت معتبر نیست');
+    } catch (error) {
+      if (!controller.signal.aborted) setReferralError(error instanceof Error ? error.message : 'خطا در بررسی کد دعوت');
+    } finally {
+      if (!controller.signal.aborted) setCheckingReferral(false);
+    }
+  }, []);
+
   /* --- auto-detect registration type and referral code from URL --- */
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    let cancelled = false;
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams(window.location.search);
       const requestedType = pageData?.registrationType ?? params.get('type');
       if (isRegistrationAccountType(requestedType)) {
         setSelectedRole(requestedType);
       }
-      const ref = String(pageData?.referralCode ?? params.get('ref') ?? '');
+      const ref = String(pageData?.referralCode ?? params.get('ref') ?? '').trim().toUpperCase();
       if (ref) {
-        void verifyReferralCodeApi(ref)
-          .then((data) => {
-            if (cancelled) return;
-            setReferralCode(ref);
-            if (data.valid) {
-              setReferralVerified(true);
-              setReferralName(data.referrerName || 'کاربر آزادگذر');
-            } else {
-              setReferralError('کد دعوت معتبر نیست');
-            }
-          })
-          .catch(() => {
-            if (cancelled) return;
-            setReferralCode(ref);
-            setReferralError('خطا در بررسی کد دعوت');
-          });
+        setReferralCode(ref);
+        void verifyReferralCode(ref);
       }
     }, 0);
     return () => {
-      cancelled = true;
+      referralRequest.current?.abort();
       window.clearTimeout(timer);
     };
-  }, [pageData]);
+  }, [pageData, verifyReferralCode]);
 
-  /* --- verify referral code manually --- */
-  const verifyReferralCode = async () => {
-    if (!referralCode || referralCode.length < 3) {
-      setReferralError('کد دعوت را وارد کنید');
-      setReferralVerified(false);
-      return;
-    }
-    setReferralError('');
-    try {
-      const result = await verifyReferralCodeApi(referralCode);
-      if (result.valid) {
-        setReferralVerified(true);
-        setReferralName(result.referrerName || 'کاربر آزادگذر');
-        setReferralError('');
-      } else {
-        setReferralVerified(false);
-        setReferralError('کد دعوت معتبر نیست');
-      }
-    } catch (error) {
-      setReferralVerified(false);
-      setReferralError(error instanceof Error ? error.message : 'خطا در بررسی کد دعوت');
-    }
-  };
-
-  const clearReferral = () => {
-    setReferralCode('');
+  const updateReferralCode = (code: string) => {
+    referralRequest.current?.abort();
+    setReferralCode(code);
+    setCheckingReferral(false);
     setReferralVerified(false);
     setReferralError('');
     setReferralName('');
@@ -303,6 +296,10 @@ export function RegisterPage() {
   const sendOtp = async () => {
     if (!phone || phone.length < 10) return;
     if (!selectedRole) return;
+    if (referralCode.trim() && !referralVerified) {
+      setReferralError('کد دعوت را بررسی کنید یا آن را پاک کنید.');
+      return;
+    }
     setRegistrationError('');
     try {
       await requestRegistrationOtp(
@@ -590,14 +587,15 @@ export function RegisterPage() {
               <div className="relative rounded-xl border-2 border-gold/20 bg-gold/5 p-4">
                 <button
                   type="button"
-                  onClick={clearReferral}
+                  onClick={() => updateReferralCode('')}
+                  aria-label="پاک کردن کد دعوت"
                   className="absolute top-3 left-3 text-muted-foreground hover:text-foreground transition-colors"
                 >
                   <X className="size-4" />
                 </button>
                 <div className="flex items-center gap-2 mb-3">
                   <Gift className="size-4 text-gold-dark" />
-                  <Label className="text-sm font-medium text-foreground">کد دعوت (اختیاری)</Label>
+                  <Label htmlFor="referral-code" className="text-sm font-medium text-foreground">کد دعوت (اختیاری)</Label>
                 </div>
                 <p className="text-xs text-muted-foreground mb-3 leading-5">
                   اگر کد دعوت دارید، اینجا وارد و تأیید کنید؛ پس از ثبت‌نام و تأیید موبایل، امتیاز دعوت طبق قوانین فعلی ثبت می‌شود.
@@ -606,30 +604,24 @@ export function RegisterPage() {
                   <div className="relative flex-1">
                     <Tag className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
                     <Input
-                      placeholder="مثال: ALI-MH7X"
+                      id="referral-code"
+                      placeholder="مثال: AZ-AB23CD45"
                       value={referralCode}
-                      onChange={(e) => {
-                        setReferralCode(e.target.value.toUpperCase());
-                        if (referralVerified) {
-                          setReferralVerified(false);
-                          setReferralName('');
-                        }
-                        setReferralError('');
-                      }}
+                      onChange={(e) => updateReferralCode(e.target.value.trim().toUpperCase())}
                       className="pr-10 pl-3 font-mono text-sm"
                       dir="ltr"
-                      maxLength={10}
+                      maxLength={16}
                     />
                   </div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={verifyReferralCode}
-                    disabled={referralCode.length < 3}
+                    onClick={() => void verifyReferralCode(referralCode)}
+                    disabled={referralCode.trim().length < 3 || checkingReferral}
                     className="shrink-0 px-4"
                   >
-                    بررسی
+                    {checkingReferral ? 'در حال بررسی…' : 'بررسی'}
                   </Button>
                 </div>
                 {referralVerified && (
@@ -649,7 +641,7 @@ export function RegisterPage() {
 
               <Button
                 onClick={sendOtp}
-                disabled={phone.length < 10 || isLoading}
+                disabled={phone.length < 10 || isLoading || checkingReferral}
                 className="w-full h-11 text-base"
               >
                 {isLoading && <Loader2 className="size-4 animate-spin" />}
@@ -980,13 +972,6 @@ export function RegisterPage() {
                     <span className="block text-sm font-medium text-foreground">کد دعوت تأیید شد</span>
                     <span className="block text-xs text-muted-foreground">کد {referralCode} — {referralName}</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={clearReferral}
-                    className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
-                  >
-                    <X className="size-4" />
-                  </button>
                 </div>
               )}
 

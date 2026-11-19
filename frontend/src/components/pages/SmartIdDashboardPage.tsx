@@ -1,11 +1,15 @@
 'use client';
+import { useDashboardSection } from '@/hooks/use-dashboard-section';
 
 import { useEffect, useState } from 'react';
-import { Car, CheckCircle2, ClipboardCheck, FileSearch, Loader2, ShieldCheck } from 'lucide-react';
+import { Car, CheckCircle2, ClipboardCheck, FileSearch, Loader2, ShieldCheck, Settings } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { RoleDashboard } from '@/components/dashboard/RoleDashboard';
+import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
+import { TabsContent } from '@/components/ui/tabs';
 import { DashboardError, DashboardHeader, DashboardStats } from '@/components/dashboard/DashboardLayout';
 import { useDashboardSummary } from '@/hooks/use-dashboard-summary';
 import { fetchVehicleListings, type PublicListingSummary } from '@/lib/listing-api';
@@ -16,17 +20,21 @@ import { useNavigation } from '@/stores/navigation';
 export function SmartIdDashboardPage() {
   const currentUser = useAuth((state) => state.currentUser);
   const navigateTo = useNavigation((state) => state.navigateTo);
-  const { summary, loading: summaryLoading, error: summaryError, reload } = useDashboardSummary();
+  const [tab, setTab] = useDashboardSection('smart-id-dashboard');
+  const { summary, loading: summaryLoading, error: summaryError, reload } = useDashboardSummary(0, tab === 'queue');
+  const [revision, setRevision] = useState(0);
   const [queue, setQueue] = useState<PublicListingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
+    if (tab !== 'queue') return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
       fetchVehicleListings({ inspected: false, pageSize: 25, summary: true, signal: controller.signal })
         .then((page) => {
+          if (controller.signal.aborted) return;
           setQueue(page.results);
           setError('');
         })
@@ -41,7 +49,7 @@ export function SmartIdDashboardPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, []);
+  }, [tab, revision]);
 
   if (currentUser?.role !== 'smart_id_operator') {
     return (
@@ -60,10 +68,15 @@ export function SmartIdDashboardPage() {
   ];
 
   return (
-    <div className="bg-muted/20 px-4 py-8">
-      <div className="mx-auto max-w-7xl">
+    <RoleDashboard title="پنل اپراتور شناسنامه" sections={[
+      { value: 'queue', label: 'صف پایش بازرسی', icon: ClipboardCheck },
+      { value: 'records', label: 'مدیریت شناسنامه‌ها', icon: FileSearch, upcoming: 'ثبت و مدیریت پرونده‌های شناسنامه و مدارک خودرو هنوز در دسترس نیست.' },
+      { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
+    ]} value={tab} onChange={setTab} intro={
         <DashboardHeader title="پنل شناسنامه هوشمند" subtitle={`${currentUser.name}؛ پایش وضعیت بازرسی خودروهای فعال`} avatar={currentUser.avatar} badge="اپراتور" />
-        <DashboardError message={summaryError || error} onRetry={reload} />
+    }>
+      <TabsContent value="queue">
+        <DashboardError message={summaryError || error} onRetry={() => { if (summaryError) reload(); if (error) setRevision((value) => value + 1); }} />
         <DashboardStats items={stats} loading={summaryLoading} />
         <Card>
           <CardContent className="p-0">
@@ -80,7 +93,8 @@ export function SmartIdDashboardPage() {
             )}
           </CardContent>
         </Card>
-      </div>
-    </div>
+      </TabsContent>
+      <TabsContent value="settings"><Card><CardContent className="p-5"><ProfileSettingsForm /></CardContent></Card></TabsContent>
+    </RoleDashboard>
   );
 }

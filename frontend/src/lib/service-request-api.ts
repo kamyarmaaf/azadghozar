@@ -1,15 +1,18 @@
 import { API_BASE_URL, apiRequest, getAccessToken } from '@/lib/api';
 import type { CursorPage } from '@/lib/business-api';
 
-export type ServiceRequestType =
-  | 'transfer'
-  | 'transport'
-  | 'inspection'
-  | 'consultation'
-  | 'document_check'
-  | 'status_check'
-  | 'buy_assist'
-  | 'sell_assist';
+export const serviceRequestNames = {
+  transfer: 'انتقال مالکیت',
+  transport: 'حمل و نقل',
+  inspection: 'درخواست بازرسی',
+  consultation: 'مشاوره تخصصی',
+  document_check: 'استعلام مدارک',
+  status_check: 'استعلام وضعیت',
+  buy_assist: 'همراهی در خرید',
+  sell_assist: 'همراهی در فروش',
+} as const;
+
+export type ServiceRequestType = keyof typeof serviceRequestNames;
 
 export type ServiceRequestStatus =
   | 'new'
@@ -52,28 +55,26 @@ export interface ExpertOption {
   phone_number: string | null;
 }
 
-const serviceTypeMap: Record<string, ServiceRequestType> = {
-  transfer: 'transfer',
-  transport: 'transport',
-  inspection: 'inspection',
-  consultation: 'consultation',
-  'document-check': 'document_check',
-  'status-check': 'status_check',
-  'buy-assist': 'buy_assist',
-  'sell-assist': 'sell_assist',
-};
+export type ServiceRequestTrackingResult = Pick<ServiceRequestRecord,
+  'id' | 'service_type_label' | 'status' | 'status_label' | 'scheduled_for' | 'admin_note' | 'created_at' | 'updated_at'
+>;
 
-export function serviceTypeFromPageId(value: string): ServiceRequestType {
-  return serviceTypeMap[value] ?? 'consultation';
+export function trackServiceRequest(trackingCode: string, phone: string, signal?: AbortSignal) {
+  return apiRequest<ServiceRequestTrackingResult>('/service-requests/track/', {
+    method: 'POST',
+    signal,
+    cache: 'no-store',
+    body: JSON.stringify({ tracking_code: trackingCode, contact_phone: phone }),
+  });
 }
 
-function apiPathFromPageUrl(url: string): string {
-  const parsed = new URL(url, API_BASE_URL);
-  const apiPrefix = new URL(API_BASE_URL).pathname.replace(/\/$/, '');
-  const pathname = parsed.pathname.startsWith(apiPrefix)
-    ? parsed.pathname.slice(apiPrefix.length)
-    : parsed.pathname;
-  return `${pathname}${parsed.search}`;
+function servicePagePath(url: string, path: string): string {
+  const base = new URL(API_BASE_URL);
+  const cursor = new URL(url, base);
+  if (cursor.origin !== base.origin || cursor.pathname !== `${base.pathname.replace(/\/$/, '')}${path}`) {
+    throw new Error('نشانی صفحهٔ درخواست‌ها معتبر نیست.');
+  }
+  return `${path}${cursor.search}`;
 }
 
 export function createServiceRequest(input: {
@@ -98,30 +99,26 @@ export function createServiceRequest(input: {
   });
 }
 
-export function fetchMyServiceRequests(input: {
+export async function fetchMyServiceRequests(input: {
   serviceType?: ServiceRequestType;
   nextUrl?: string | null;
+  signal?: AbortSignal;
 } = {}): Promise<CursorPage<ServiceRequestRecord>> {
   if (input.nextUrl) {
-    return apiRequest(apiPathFromPageUrl(input.nextUrl), {
+    return apiRequest(servicePagePath(input.nextUrl, '/service-requests/mine/'), {
       authenticated: true,
+      signal: input.signal,
     });
   }
   const params = new URLSearchParams({ page_size: '20' });
   if (input.serviceType) params.set('service_type', input.serviceType);
   return apiRequest(`/service-requests/mine/?${params.toString()}`, {
     authenticated: true,
+    signal: input.signal,
   });
 }
 
-function adminServicePagePath(url: string, path: string): string {
-  const base = new URL(API_BASE_URL);
-  const cursor = new URL(url, base);
-  if (cursor.origin !== base.origin || cursor.pathname !== `${base.pathname.replace(/\/$/, '')}${path}`) throw new Error('نشانی صفحه مدیریت معتبر نیست.');
-  return `${path}${cursor.search}`;
-}
-
-export function fetchAdminServiceRequests(input: {
+export async function fetchAdminServiceRequests(input: {
   status?: ServiceRequestStatus;
   serviceType?: ServiceRequestType;
   query?: string;
@@ -129,7 +126,7 @@ export function fetchAdminServiceRequests(input: {
   signal?: AbortSignal;
 } = {}): Promise<CursorPage<ServiceRequestRecord>> {
   if (input.nextUrl) {
-    return apiRequest(adminServicePagePath(input.nextUrl, '/service-requests/admin/'), {
+    return apiRequest(servicePagePath(input.nextUrl, '/service-requests/admin/'), {
       authenticated: true,
       signal: input.signal,
     });
@@ -169,8 +166,8 @@ export function updateAdminServiceRequest(
   });
 }
 
-export function fetchExpertOptions(nextUrl?: string | null, signal?: AbortSignal): Promise<CursorPage<ExpertOption>> {
-  return apiRequest(nextUrl ? adminServicePagePath(nextUrl, '/service-requests/admin/experts/') : '/service-requests/admin/experts/?page_size=50', {
+export async function fetchExpertOptions(nextUrl?: string | null, signal?: AbortSignal): Promise<CursorPage<ExpertOption>> {
+  return apiRequest(nextUrl ? servicePagePath(nextUrl, '/service-requests/admin/experts/') : '/service-requests/admin/experts/?page_size=50', {
     authenticated: true,
     signal,
   });
@@ -179,16 +176,17 @@ export function fetchExpertOptions(nextUrl?: string | null, signal?: AbortSignal
 export function fetchExpertServiceRequests(input: {
   status?: ServiceRequestStatus;
   nextUrl?: string | null;
+  signal?: AbortSignal;
 } = {}): Promise<CursorPage<ServiceRequestRecord>> {
   if (input.nextUrl) {
-    return apiRequest(apiPathFromPageUrl(input.nextUrl), {
-      authenticated: true,
+    return apiRequest(servicePagePath(input.nextUrl, '/service-requests/expert/'), {
+      authenticated: true, signal: input.signal,
     });
   }
   const params = new URLSearchParams({ page_size: '20' });
   if (input.status) params.set('status', input.status);
   return apiRequest(`/service-requests/expert/?${params.toString()}`, {
-    authenticated: true,
+    authenticated: true, signal: input.signal,
   });
 }
 

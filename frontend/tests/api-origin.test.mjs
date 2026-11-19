@@ -64,6 +64,17 @@ test('a delayed unauthorized notice request does not retry as the next account',
   assert.equal(api.getAccessToken(), 'second-access');
 });
 
+test('a delayed successful private response cannot be delivered to the next account', async () => {
+  const pending = pendingResponse();
+  const api = authHarness(() => pending.promise);
+  api.saveAuthTokens({ access: 'first-access', refresh: 'first-refresh' });
+  const request = api.apiRequest('/operations/cases/', { authenticated: true });
+  api.saveAuthTokens({ access: 'second-access', refresh: 'second-refresh' });
+  pending.resolve(new Response(JSON.stringify({ results: [{ description: 'first account private data' }] })));
+  await assert.rejects(request, error => error.status === 409);
+  assert.equal(api.getRefreshToken(), 'second-refresh');
+});
+
 test('a delayed token refresh cannot overwrite tokens belonging to the next account', async () => {
   const pending = pendingResponse();
   const api = authHarness(() => pending.promise);

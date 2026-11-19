@@ -42,9 +42,13 @@ try {
     await expert.getByText('Panel browser fixture 21', { exact: true }).waitFor();
     assert.equal(await expert.getByText(/^Panel browser fixture \d+$/).count(), 20);
     assert.equal(await expert.getByText('مأموریت کارشناس دیگر', { exact: false }).count(), 0);
-    await expert.getByRole('button', { name: 'نمایش موارد بیشتر', exact: true }).click();
+    const pagination = expert.getByRole('navigation', { name: 'صفحه‌بندی مأموریت‌ها' });
+    await pagination.getByRole('button', { name: 'بعدی', exact: true }).click();
     await expert.getByText('Panel browser fixture 0', { exact: true }).waitFor();
-    assert.equal(await expert.getByText(/^Panel browser fixture \d+$/).count(), 22);
+    assert.equal(await expert.getByText(/^Panel browser fixture \d+$/).count(), 2);
+    await pagination.getByRole('button', { name: 'قبلی', exact: true }).click();
+    await expert.getByText('Panel browser fixture 21', { exact: true }).waitFor();
+    assert.equal(await expert.getByText(/^Panel browser fixture \d+$/).count(), 20);
   });
   await step('real status filter and duplicate-click protection start one mission', async () => {
     await expert.getByLabel('وضعیت مأموریت').selectOption('assigned');
@@ -101,6 +105,7 @@ try {
   const org = await newPage(); page = org;
   await step('organization validates and saves review, then refreshes open-case statistics', async () => {
     await login(org, 'org', '/organization');
+    await org.getByRole('tab', { name: 'پرونده‌ها', exact: true }).click();
     const token = await org.evaluate(() => localStorage.getItem('azadgozar-access-token'));
     // Read current totals through the authenticated browser session rather than guessing fixture counts.
     const summaryResponse = await org.request.get(api + '/operations/organization/summary/', { headers: { Authorization: 'Bearer ' + token } });
@@ -117,6 +122,7 @@ try {
     const after = await (await refreshed).json(); assert.equal(after.open_cases, before.open_cases - 1);
     await org.getByText('نتیجه رسیدگی ذخیره شد.', { exact: true }).waitFor();
     await org.reload({ waitUntil: 'networkidle' });
+    await org.getByRole('tab', { name: 'پرونده‌ها', exact: true }).click();
     const persisted = org.getByRole('article').filter({ hasText: subject });
     assert.equal(await persisted.getByLabel('نتیجه رسیدگی', { exact: true }).inputValue(), answer);
   });
@@ -124,7 +130,9 @@ try {
     await org.setViewportSize({ width: 390, height: 844 });
     for (const [name, path] of [['کسب‌وکارها', 'businesses'], ['آگهی‌ها', 'listings']]) {
       const response = org.waitForResponse(response => response.url().includes('/operations/organization/' + path + '/'));
-      await org.getByRole('button', { name, exact: true }).click(); assert.equal((await response).status(), 200);
+      await org.getByRole('button', { name: 'باز کردن منوی پنل سازمانی' }).click();
+      await org.getByRole('dialog').getByRole('button', { name, exact: true }).click();
+      assert.equal((await response).status(), 200);
       await org.waitForLoadState('networkidle'); assert.equal(await org.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     }
     await org.screenshot({ path: 'artifacts/browser-audit/organization-mobile.png', fullPage: true });

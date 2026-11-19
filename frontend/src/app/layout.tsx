@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   title: "آزاد گذر | بازار تخصصی خودروهای منطقه آزاد و واردات موقت",
   description: "خرید، فروش و خدمات تخصصی خودروهای دارای پلاک منطقه آزاد و واردات موقت. معرفی نمایندگی‌ها و نمایشگاه‌های معتبر خودرو.",
   icons: {
-    icon: "/logo.svg",
+    icon: "/images/brand/azadgozar-icon.png",
   },
 };
 

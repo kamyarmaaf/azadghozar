@@ -86,8 +86,49 @@ export function PublicListingCard({
           : '';
 
   const discount = listing.original_price && listing.price !== null && listing.original_price > listing.price ? Math.round((1 - listing.price / listing.original_price) * 100) : 0;
+  if (homeVariant) {
+    const title = `${listing.brand_name} ${listing.model_name}`;
+    const details = [listing.trim_name, toPersianNumber(listing.production_year)].filter(Boolean).join(' • ');
+    const price = listing.price === null ? 'قیمت توافقی' : formatPrice(listing.price);
+    return (
+      <article dir="rtl" className="group relative isolate aspect-[4/5] min-h-[310px] min-w-0 overflow-hidden rounded-[20px] bg-[#183B56] text-right text-white shadow-[0_10px_24px_rgba(13,35,52,0.16)] transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-[0_15px_30px_rgba(13,35,52,0.22)] motion-reduce:transform-none motion-reduce:transition-none">
+        <OptimizedImage src={listingImageUrl(listing)} alt={title} fill
+          sizes="(max-width: 519px) 82vw, (max-width: 1023px) 48vw, 25vw"
+          className="bg-[#F7F5F0] object-cover transition-transform duration-500 group-hover:scale-[1.025] motion-reduce:transform-none motion-reduce:transition-none" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_bottom,transparent_50%,rgba(7,24,39,0.1)_58%,rgba(7,24,39,0.38)_68%,rgba(7,24,39,0.72)_80%,rgba(7,24,39,0.94)_100%)]" />
+        <button type="button" aria-label={isFavorite ? `حذف ${title} از علاقه‌مندی‌ها` : `افزودن ${title} به علاقه‌مندی‌ها`} aria-pressed={isFavorite}
+          onClick={() => void handleFavorite()} disabled={isMutating}
+          className="absolute right-3 top-3 z-20 grid size-10 place-items-center rounded-full bg-white text-[#183B56] shadow-md transition-colors hover:bg-[#F7F5F0] disabled:opacity-60">
+          {isMutating ? <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> : <Heart className={`size-[19px] ${isFavorite ? 'fill-current' : ''}`} strokeWidth={1.8} />}
+        </button>
+        {discount > 0 && <span className="pointer-events-none absolute left-3 top-3 z-10 rounded-lg bg-[#183B56]/90 px-2 py-1 text-[10px] font-bold text-white shadow-sm">
+          {toPersianNumber(discount)}٪ تخفیف
+        </span>}
+        <button type="button" aria-label={isCompared ? `حذف ${title} از مقایسه` : `افزودن ${title} به مقایسه`} aria-pressed={isCompared}
+          onClick={handleComparison}
+          className={`absolute left-3 z-20 grid size-10 place-items-center rounded-full shadow-md ${discount > 0 ? 'top-11' : 'top-3'} ${isCompared ? 'bg-[#183B56] text-white' : 'bg-white text-[#183B56]'}`}>
+          <GitCompareArrows className="size-4" />
+        </button>
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 min-w-0 p-3 sm:p-5">
+          <h3 className="line-clamp-2 text-base font-bold leading-7 sm:text-lg">{title}</h3>
+          <p className="truncate text-xs font-medium leading-5 text-white/90" title={details}>{details}</p>
+          <div className="mt-4 flex flex-wrap items-end justify-between gap-x-2 gap-y-2 pt-3">
+            <div className="min-w-0">
+              {discount > 0 && <del className="block text-[10px] text-white/70">{formatPrice(listing.original_price!)}</del>}
+              <p className="text-[10px] font-medium text-[#F5D7A8]">قیمت</p>
+              <p className="text-[13px] font-extrabold leading-6">{price}</p>
+            </div>
+            <span aria-hidden="true" className="flex h-10 shrink-0 items-center rounded-xl bg-white px-3 text-xs font-bold text-[#183B56] shadow-sm">مشاهده</span>
+          </div>
+        </div>
+        <button type="button" aria-label={`مشاهده آگهی ${title}`}
+          onClick={() => navigateTo('vehicle-details', { vehicleId: listing.id })}
+          className="absolute inset-0 z-10 rounded-[20px] focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white" />
+      </article>
+    );
+  }
   return (
-    <Card data-home-card={homeVariant} className="py-0 overflow-hidden hover-lift group h-full">
+    <Card className="py-0 overflow-hidden hover-lift group h-full">
       <div className={`relative overflow-hidden bg-muted ${compact ? 'h-48' : 'aspect-[16/10]'}`}>
         <OptimizedImage
           src={listingImageUrl(listing)}
@@ -160,7 +201,7 @@ export function PublicListingCard({
             variant="outline"
             onClick={() => navigateTo('vehicle-details', { vehicleId: listing.id })}
           >
-            {homeVariant ? 'مشاهده' : 'جزئیات'}
+            جزئیات
           </Button>
         </div>
       </div>

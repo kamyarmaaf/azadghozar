@@ -31,6 +31,7 @@ try {
   await page.getByLabel('رمز عبور', { exact: true }).fill('Browser-Fixture-2026!');
   await page.getByRole('button', { name: 'ورود به حساب کاربری', exact: true }).click();
   await page.waitForURL('**/dashboard/seller');
+  await page.getByRole('tab', { name: 'آگهی‌های من', exact: true }).click();
   await step('only twenty rows and global summary for 102 real listings', async () => {
     await rows().nth(19).waitFor();
     assert.equal(await rows().count(), 20);

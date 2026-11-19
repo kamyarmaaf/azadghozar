@@ -1,0 +1,108 @@
+# Opt-in Linux deployment. TLS certificate and real .env.prod are required.
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    logging: *logs
+  redis:
+    logging: *logs
+  backend:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+    volumes:
+      - media_data:/app/media
+      - static_data:/app/staticfiles
+    expose: ["8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready/', timeout=5)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 30s
+      retries: 3
+    logging: *logs
+  auction_finalizer:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+    command: python manage.py finalize_auctions --watch
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logs
+  listing_alert_worker:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+    logging: *logs
+  celery_beat:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+    logging: *logs
+  celery_worker:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+    command: celery -A config worker --loglevel=warning --concurrency=2 --max-tasks-per-child=100
+    volumes:
+      - media_data:/app/media
+    logging: *logs
+  monitor:
+    build:
+      context: .
+      dockerfile: docker/prod/backend.Dockerfile
+    env_file: ["${KARVO_ENV_FILE:-.env.prod}"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings_production
+      OPS_BACKUP_ROOT: /backups
+      OPS_BACKUP_MAX_AGE_HOURS: "26"
+    command: python manage.py ops_check --loop --interval 60
+    volumes:
+      - media_data:/app/media:ro
+      - ${KARVO_BACKUP_DIR:-./artifacts/ops/project-backups}:/backups:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logs
+  proxy:
+    image: nginx:stable-alpine
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in the Compose env file}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./docker/prod/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TLS_CERT_DIR:?Set TLS_CERT_DIR}/fullchain.pem:/etc/nginx/tls/fullchain.pem:ro
+      - ${TLS_CERT_DIR}/privkey.pem:/etc/nginx/tls/privkey.pem:ro
+      - media_data:/srv/media:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logs
+
+volumes:
+  media_data:
+  static_data:

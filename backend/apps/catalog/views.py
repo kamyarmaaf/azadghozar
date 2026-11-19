@@ -214,6 +214,15 @@ class VehicleTrimViewSet(CatalogModelViewSet):
 
 class VehicleListingViewSet(ModelViewSet):
     serializer_class = VehicleListingSerializer
+
+    def perform_destroy(self, instance):
+        try:
+            with transaction.atomic():
+                super().perform_destroy(instance)
+        except ProtectedError as exc:
+            if instance.auctions.exists():
+                raise ValidationError({"detail": "این آگهی به مزایده متصل است و حذف آن ممکن نیست."}) from exc
+            raise
     permission_classes = (IsListingOwnerOrReadOnly,)
     parser_classes = (MultiPartParser, FormParser, JSONParser)
     pagination_class = CatalogPagination
@@ -268,6 +277,23 @@ class VehicleListingViewSet(ModelViewSet):
             )
         return ids
 
+    def list(self, request, *args, **kwargs):
+        if self.get_serializer_class() is not VehicleListingSummarySerializer:
+            return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        items = list(page if page is not None else queryset)
+        # Resolve covers only AFTER pagination. A correlated cover in the OFFSET
+        # query otherwise runs for every skipped row on deep numbered pages.
+        if items:
+            covers = dict(self._with_cover_image(VehicleListing.objects.filter(
+                pk__in=[item.pk for item in items],
+            )).values_list("pk", "cover_image_path"))
+            for item in items:
+                item.cover_image_path = covers.get(item.pk)
+        data = self.get_serializer(items, many=True).data
+        return self.get_paginated_response(data) if page is not None else Response(data)
+
     def get_serializer_class(self):
         if (
             self.action == "list"
@@ -284,7 +310,7 @@ class VehicleListingViewSet(ModelViewSet):
             and self.request.query_params.get("mine") != "true"
         )
         if summary:
-            queryset = self._with_cover_image(VehicleListing.objects.all())
+            queryset = VehicleListing.objects.all()
         else:
             queryset = VehicleListing.objects.select_related(
                 "owner", "business"

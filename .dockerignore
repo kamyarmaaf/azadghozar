@@ -30,3 +30,14 @@ frontend-wrapper-backup-*
 root-files-backup-*
 
 *.log
+
+# Keep archives, duplicate trees and operational snapshots out of images.
+*.zip
+*.rar
+**/.env
+**/.env.*
+backend/backend
+artifacts
+backend/artifacts
+frontend/artifacts
+frontend/out

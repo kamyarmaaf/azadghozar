@@ -31,3 +31,7 @@ CELERY_TASK_EAGER_PROPAGATES = True
 OTP_CONSOLE_MODE = True
 
 # Keep the production password hasher behavior instead of using weak test-only hashes.
+
+# Tests must never contact an external mail server.
+EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+NEWSLETTER_EMAIL_ENABLED = False

@@ -16,7 +16,22 @@ def educational_video_thumbnail_upload_to(instance, filename: str) -> str:
     return f"content/video-thumbnails/{uuid4().hex}{suffix}"
 
 
-class EducationalVideo(models.Model):
+class SeoContent(models.Model):
+    meta_title = models.CharField(max_length=250, blank=True, verbose_name='عنوان سئو')
+    meta_description = models.CharField(max_length=320, blank=True, verbose_name='توضیحات متا')
+    canonical_url = models.URLField(max_length=500, blank=True, verbose_name='آدرس کنونیکال', help_text='خالی: آدرس اصلی همین محتوا. برای محتوای تکراری، URL کامل نسخه اصلی را بنویسید.')
+    image_alt = models.CharField(max_length=250, blank=True, verbose_name='متن جایگزین تصویر', help_text='توصیف واقعی تصویر شاخص؛ خالی: عنوان محتوا استفاده می‌شود.')
+    robots_noindex = models.BooleanField(default=False, verbose_name='عدم ایندکس (noindex)')
+    robots_nofollow = models.BooleanField(default=False, verbose_name='عدم دنبال‌کردن لینک‌ها (nofollow)')
+    og_title = models.CharField(max_length=250, blank=True, verbose_name='عنوان اشتراک‌گذاری', help_text='خالی: عنوان سئو یا عنوان محتوا.')
+    og_description = models.CharField(max_length=320, blank=True, verbose_name='توضیحات اشتراک‌گذاری', help_text='خالی: توضیحات متا یا خلاصه محتوا.')
+    social_image = models.ImageField(upload_to='content/social/', blank=True, verbose_name='تصویر اشتراک‌گذاری', help_text='خالی: تصویر شاخص. پیشنهاد: ۱۲۰۰ × ۶۳۰ پیکسل.')
+
+    class Meta:
+        abstract = True
+
+
+class EducationalVideo(SeoContent):
     class Category(models.TextChoices):
         RULES = "rules", "قوانین"
         EDUCATION = "education", "آموزش"
@@ -142,7 +157,7 @@ def team_member_photo_upload_to(instance, filename: str) -> str:
     return f"content/about/team/{uuid4().hex}{suffix}"
 
 
-class Article(models.Model):
+class Article(SeoContent):
     class Category(models.TextChoices):
         BUYING_GUIDE = "buying_guide", "راهنمای خرید"
         COMPARISON = "comparison", "مقایسه خودرو"
@@ -179,16 +194,6 @@ class Article(models.Model):
         upload_to=article_cover_upload_to,
         verbose_name="تصویر شاخص",
         help_text="تصویر افقی پیشنهادی: 1600 در 900 پیکسل",
-    )
-    meta_title = models.CharField(
-        max_length=250,
-        blank=True,
-        verbose_name="عنوان SEO",
-    )
-    meta_description = models.CharField(
-        max_length=320,
-        blank=True,
-        verbose_name="توضیحات SEO",
     )
     is_published = models.BooleanField(default=False, verbose_name="منتشر شده")
     published_at = models.DateTimeField(
@@ -415,18 +420,25 @@ class ContactMessage(models.Model):
 class SupportConversation(models.Model):
     class Status(models.TextChoices):
         OPEN = "open", "باز"
+        WAITING = "waiting", "در انتظار پشتیبان"
+        ACTIVE = "active", "در حال رسیدگی"
         CLOSED = "closed", "بسته"
 
     public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
-    user = models.OneToOneField(
+    user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="support_conversation",
         null=True,
         blank=True,
     )
-    guest_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+    guest_id = models.UUIDField(null=True, blank=True, editable=False)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN, db_index=True)
+    contact_name = models.CharField(max_length=120, blank=True)
+    contact_phone = models.CharField(max_length=16, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="closed_support_conversations")
+    closing_note = models.TextField(max_length=1000, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -440,6 +452,8 @@ class SupportConversation(models.Model):
                 ),
                 name="content_support_identity_ck",
             ),
+            models.UniqueConstraint(fields=("user",), condition=models.Q(status__in=("open", "waiting", "active")), name="content_support_active_user_uq"),
+            models.UniqueConstraint(fields=("guest_id",), condition=models.Q(status__in=("open", "waiting", "active")), name="content_support_active_guest_uq"),
         ]
         verbose_name = "گفتگوی پشتیبانی"
         verbose_name_plural = "گفتگوهای پشتیبانی"
@@ -458,6 +472,7 @@ class SupportMessage(models.Model):
     conversation = models.ForeignKey(SupportConversation, on_delete=models.CASCADE, related_name="messages")
     sender = models.CharField(max_length=12, choices=Sender.choices, default=Sender.SUPPORT)
     text = models.TextField(max_length=2000)
+    is_handoff = models.BooleanField(default=False, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -468,3 +483,16 @@ class SupportMessage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_sender_display()}: {self.text[:40]}"
+
+
+class SupportReplySms(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "در صف ارسال"
+        SENDING = "sending", "در حال ارسال"
+        SENT = "sent", "پذیرفته‌شده توسط پیامک"
+        FAILED = "failed", "ارسال ناموفق یا نامشخص"
+        SKIPPED = "skipped", "ارسال غیرفعال یا بدون شماره"
+
+    message = models.OneToOneField(SupportMessage, on_delete=models.CASCADE, related_name="reply_sms")
+    phone_number = models.CharField(max_length=16, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices)

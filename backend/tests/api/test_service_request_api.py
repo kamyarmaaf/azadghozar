@@ -1,5 +1,9 @@
+from datetime import timedelta
+from uuid import UUID
+
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.service_requests.models import ServiceRequest, ServiceRequestEvent
@@ -74,6 +78,90 @@ def test_service_request_rejects_invalid_phone(api_client) -> None:
 
     assert response.status_code == 400
     assert ServiceRequest.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_guest_tracks_transfer_after_admin_update_with_code_and_mobile(api_client, staff_user):
+    created = api_client.post(
+        reverse("service_requests:create"), request_payload(service_type=ServiceRequest.ServiceType.TRANSFER), format="json"
+    )
+    assert created.status_code == 201
+    code = created.data["id"]
+    assert UUID(code).version == 4
+    track_url = reverse("service_requests:track")
+    assert api_client.post(track_url, {"tracking_code": code, "contact_phone": "09121112234"}, format="json").status_code == 404
+
+    api_client.force_authenticate(staff_user)
+    lookup = api_client.get(reverse("service_requests:admin-list"), {"q": code})
+    assert [item["id"] for item in lookup.data["results"]] == [code]
+    updated = api_client.patch(
+        reverse("service_requests:admin-detail", kwargs={"request_id": code}),
+        {
+            "status": "reviewing",
+            "assigned_expert": create_expert().pk,
+            "scheduled_for": (timezone.now() + timedelta(days=1)).isoformat(),
+            "admin_note": "لطفاً مشخصات خودرو را بنویسید.\nمدل و سال ساخت را هم اعلام کنید.",
+        },
+        format="json",
+    )
+    assert updated.status_code == 200
+    api_client.force_authenticate(None)
+
+    for entered_code in (code, code[:8].upper()):
+        result = api_client.post(track_url, {"tracking_code": entered_code, "contact_phone": "۰۹۱۲۱۱۱۲۲۳۳"}, format="json")
+        assert result.status_code == 200
+        assert result["Cache-Control"] == "no-store"
+        assert result.data["id"] == code
+        assert result.data["status"] == "reviewing"
+        assert result.data["scheduled_for"] == updated.data["scheduled_for"]
+        assert result.data["admin_note"] == updated.data["admin_note"]
+        assert not {"contact_phone", "contact_name", "details", "expert_note"} & result.data.keys()
+
+    last_digit = "0" if code[-1] != "0" else "1"
+    create_request(public_id=UUID(code[:-1] + last_digit))
+    ambiguous = api_client.post(track_url, {"tracking_code": code[:8], "contact_phone": "09121112233"}, format="json")
+    assert ambiguous.status_code == 404
+
+
+@pytest.mark.django_db
+def test_all_service_types_flow_through_owner_admin_and_expert_panels(api_client, buyer_user, staff_user):
+    expert = create_expert()
+    for service_type in ServiceRequest.ServiceType.values:
+        api_client.force_authenticate(buyer_user)
+        created = api_client.post(
+            reverse("service_requests:create"), request_payload(service_type=service_type), format="json"
+        )
+        assert created.status_code == 201
+        code = created.data["id"]
+        assert created.data["service_type"] == service_type
+
+        api_client.force_authenticate(staff_user)
+        listed = api_client.get(reverse("service_requests:admin-list"), {"service_type": service_type, "q": code})
+        assert [item["id"] for item in listed.data["results"]] == [code]
+        assigned = api_client.patch(
+            reverse("service_requests:admin-detail", kwargs={"request_id": code}),
+            {"assigned_expert": expert.pk}, format="json",
+        )
+        assert assigned.status_code == 200
+        assert assigned.data["status"] == ServiceRequest.Status.ASSIGNED
+
+        api_client.force_authenticate(expert)
+        missions = api_client.get(reverse("service_requests:expert-list"), {"status": "assigned"})
+        assert code in [item["id"] for item in missions.data["results"]]
+        detail_url = reverse("service_requests:expert-detail", kwargs={"request_id": code})
+        assert api_client.patch(detail_url, {"status": "in_progress"}, format="json").status_code == 200
+        report = "نتیجه بررسی درخواست در پنل ثبت شد."
+        assert api_client.patch(detail_url, {"status": "completed", "expert_note": report}, format="json").status_code == 200
+
+        api_client.force_authenticate(buyer_user)
+        records = api_client.get(reverse("service_requests:mine"), {"service_type": service_type}).data["results"]
+        assert [(item["id"], item["expert_note"]) for item in records] == [(code, report)]
+        api_client.force_authenticate(None)
+        tracked = api_client.post(
+            reverse("service_requests:track"), {"tracking_code": code, "contact_phone": "09121112233"}, format="json"
+        )
+        assert tracked.status_code == 200
+        assert tracked.data["status"] == ServiceRequest.Status.COMPLETED
 
 
 @pytest.mark.api

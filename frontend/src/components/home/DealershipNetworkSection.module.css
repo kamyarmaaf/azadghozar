@@ -1,0 +1,68 @@
+.section { width: 100%; margin-inline: auto; padding-block: clamp(2.5rem, 5vw, 4.75rem); }
+.layout { width: 100%; padding-inline: clamp(1rem, 3.2vw, 2.5rem); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(1.5rem, 4vw, 4rem); direction: ltr; }
+.mapColumn,.listColumn { min-width: 0; }
+.mapShell { position: relative; height: min(560px, 48vw); min-height: 420px; overflow: hidden; border: 1px solid #dce7e9; border-radius: 24px; isolation: isolate; background: #f7f5f0; box-shadow: 0 16px 38px rgba(24,59,86,.08); }
+.leafletMap { width: 100%; height: 100%; background: #f7f5f0; touch-action: none; }
+.raisedOverlay { overflow: visible; pointer-events: none; }
+.raisedOverlay > g { pointer-events: visiblePainted; cursor: pointer; transform: translateY(18px); opacity: .08; }
+.raisedVisible > g { animation: provinceRise .85s cubic-bezier(.2,.8,.2,1) both; }
+.raisedVisible > g:nth-of-type(2) { animation-delay: .13s; }
+@keyframes provinceRise { from { transform: translateY(18px); opacity: .08; } to { transform: translateY(0); opacity: 1; } }
+.provinceHit { pointer-events: all; cursor: pointer; }
+.provinceHit:focus-visible { stroke: #c8a06a; stroke-width: 3px; outline: none; }
+.mapControls { position: absolute; z-index: 500; top: 16px; left: 16px; display: flex; gap: 6px; direction: ltr; }
+.mapControls button { min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid #d7e0e3; border-radius: 9px; background: #fff; color: #183b56; font-weight: 700; box-shadow: 0 3px 10px #183b561c; }
+.mapControls button:hover,.mapControls button:focus-visible { border-color: #c8a06a; outline: none; }
+.provinceLabel { position: absolute; z-index: 500; right: 16px; bottom: 16px; padding: 7px 12px; border-radius: 9px; background: #fff; color: #183b56; font-size: 12px; box-shadow: 0 3px 12px #183b561c; }
+.markerIcon { background: transparent; }
+.markerIcon span { display: block; width: 18px; height: 18px; border: 3px solid white; border-radius: 50% 50% 50% 0; background: #c8a06a; box-shadow: 0 2px 10px #183b5680; transform: rotate(-45deg); }
+.markerIcon span::after { content: ''; display: block; width: 5px; height: 5px; margin: 4px; border-radius: 50%; background: #fff; }
+.markerIcon::after { content: ''; position: absolute; width: 22px; height: 22px; top: -2px; left: -2px; border: 1px solid #c8a06a; border-radius: 50%; opacity: 0; pointer-events: none; }
+.markerActive span { background: #aa7842; filter: drop-shadow(0 0 5px #c8a06a); }
+.markerActive::after { animation: pulse 2.8s ease-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 0; transform: scale(.7); } 30% { opacity: .48; } 80% { opacity: 0; transform: scale(1.65); } }
+.markerTooltip { border: 1px solid #e7e3dc; border-radius: 8px; background: #fff; color: #183b56; font-family: inherit; direction: rtl; box-shadow: 0 4px 12px #183b5624; }
+.mapNote { margin: .5rem 0 0; color: #657784; direction: rtl; font-size: .72rem; line-height: 1.7; text-align: center; }
+.listColumn { direction: rtl; }
+.listHeading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.eyebrow { color: #ad7d4b; font-size: 12px; font-weight: 700; }
+.listHeading h2 { margin: 2px 0; color: #183b56; font-size: clamp(1.3rem,2vw,1.7rem); font-weight: 800; }
+.listHeading p { margin: 0; color: #657784; font-size: 12px; }
+.sliderViewport { position: relative; height: 460px; overflow-x: hidden; overflow-y: auto; padding: 10px 8px; touch-action: pan-y; cursor: grab; user-select: none; scrollbar-width: none; overscroll-behavior: contain; mask-image: linear-gradient(to bottom, transparent 0, #000 5%, #000 95%, transparent 100%); -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 5%, #000 95%, transparent 100%); }
+.sliderViewport::-webkit-scrollbar { display: none; }
+.sliderViewport:active { cursor: grabbing; }
+.sliderTrack { display: flex; flex-direction: column; }
+.sliderGroup { display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; }
+.card { position: relative; height: 214px; min-height: 214px; flex: 0 0 214px; overflow: hidden; border: 1px solid #dfe7e8; border-radius: 18px; background: #fff; box-shadow: 0 7px 18px #183b560f; direction: rtl; transition: border-color 180ms ease, box-shadow 180ms ease; }
+.cardActive { z-index: 1; border-color: #c8a06a; box-shadow: 0 11px 26px #183b5620; }
+.cardSelect { display: flex; width: 100%; height: 100%; align-items: flex-start; gap: 10px; padding: 12px; background: transparent; text-align: right; }
+.cardSelect:focus-visible,.detailLink:focus-visible { outline: 2px solid #c8a06a; outline-offset: -3px; }
+.imageWrap { position: relative; width: 120px; height: 100px; flex: 0 0 120px; overflow: hidden; border-radius: 12px; background: #e8f0f1; }
+.image { object-fit: cover; }
+.cardText { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: start; padding: 2px 0 42px; color: #183b56; }
+.cardText strong { max-width: 100%; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.cardText span { display: flex; align-items: center; gap: 4px; color: #657784; }
+.locationLine { margin-top: 3px; font-size: 11px; }
+.addressLine { display: -webkit-box; max-width: 100%; overflow: hidden; margin-top: 4px; color: #526875; font-size: 10px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.metaLine { max-width: 100%; margin-top: 3px; overflow: hidden; font-size: 10px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.badgeRow { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 5px; }
+.cardText em { padding: 3px 7px; border-radius: 7px; font-size: 9px; font-style: normal; font-weight: 700; }
+.activeBadge { background: #e5f4eb; color: #328257; }
+.detailLink { position: absolute; bottom: 11px; left: 12px; display: flex; align-items: center; gap: 4px; padding: 5px 7px; border-radius: 7px; background: #f7f5f0; color: #183b56; font-size: 10px; font-weight: 700; }
+.detailLink:hover { color: #996a39; }
+.emptyState { margin: 0; padding: 24px; border: 1px solid #e7e3dc; border-radius: 14px; background: #fff; color: #657784; text-align: center; }
+.showAll { margin-top: 10px; color: #183b56; font-size: 12px; text-decoration: underline; }
+@media (max-width: 1023px) { .layout { grid-template-columns: 1fr; gap: 24px; } .mapShell { height: 420px; min-height: 0; } .listColumn { max-width: 620px; width: 100%; margin-inline: auto; } }
+@media (max-width: 767px) { .mapShell { height: 320px; border-radius: 16px; } .sliderViewport { height: 436px; margin-inline: -4px; padding-inline: 4px; } .card { height: 202px; min-height: 202px; flex-basis: 202px; border-radius: 16px; } .imageWrap { width: 120px; height: 100px; flex-basis: 120px; } .cardSelect { gap: 8px; padding: 10px; } .cardText strong { font-size: 13px; } .addressLine,.metaLine { font-size: 9px; } .listHeading { margin-bottom: 10px; } }
+@media (prefers-reduced-motion: reduce) { .raisedVisible > g,.markerActive::after { animation: none; } .raisedOverlay > g { transform: none; opacity: 1; } .card { transition-duration: 1ms; } }
+
+.imageWrap { display: grid; place-items: center; color: #657784; }
+.logo { object-fit: contain; padding: 8px; }
+.mapControls[hidden] { display: none; }
+.mapError { position: absolute; inset-inline: 12px; bottom: 12px; margin: 0; text-align: center; color: #183b56; }
+.mapNote a { text-decoration: underline; }
+.viewAll { display: inline-flex; align-items: center; gap: 5px; color: #183b56; font-size: 12px; white-space: nowrap; }
+.viewAll:hover { text-decoration: underline; }
+.showAll + .showAll { margin-inline-start: 1rem; }
+.sliderViewport:not(.looping) { mask-image: none; -webkit-mask-image: none; overscroll-behavior: auto; }
+.cardText .metaLine svg { flex: none; }

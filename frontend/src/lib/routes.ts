@@ -5,6 +5,12 @@ export type PageId =
   | 'post-listing'
   | 'vehicle-details'
   | 'comparison'
+  | 'auction'
+  | 'wallet'
+  | 'listing-alerts'
+  | 'auction-detail'
+  | 'auction-profile'
+  | 'auction-detail-preview'
   | 'instant-sale'
   | 'special-sale'
   | 'favorites'
@@ -36,11 +42,13 @@ export type PageId =
   | 'agency-dashboard'
   | 'expert-dashboard'
   | 'admin-dashboard'
+  | 'smart-id-dashboard'
   | 'tariffs'
   | 'org-panel'
   | 'smart-id'
   | 'terms'
-  | 'privacy';
+  | 'privacy'
+  | 'newsletter-unsubscribe';
 
 export interface RouteLocation {
   page: PageId;
@@ -49,13 +57,13 @@ export interface RouteLocation {
 
 export const allPageIds: PageId[] = [
   'home', 'buy', 'sell', 'post-listing', 'vehicle-details', 'comparison',
-  'instant-sale', 'special-sale', 'favorites', 'brands', 'brand-detail',
+  'auction', 'wallet', 'listing-alerts', 'auction-detail', 'auction-profile', 'auction-detail-preview', 'instant-sale', 'special-sale', 'favorites', 'brands', 'brand-detail',
   'dealerships', 'dealership-detail', 'galleries', 'gallery-detail', 'services',
   'ownership-transfer', 'transportation', 'inspection', 'consultation', 'videos',
   'blog', 'article-detail', 'video-detail', 'faq', 'about', 'contact', 'login',
   'register', 'forgot-password', 'account-type', 'buyer-dashboard',
   'seller-dashboard', 'gallery-dashboard', 'agency-dashboard', 'expert-dashboard',
-  'admin-dashboard', 'tariffs', 'org-panel', 'smart-id', 'terms', 'privacy',
+  'admin-dashboard', 'smart-id-dashboard', 'tariffs', 'org-panel', 'smart-id', 'terms', 'privacy', 'newsletter-unsubscribe',
 ];
 
 const staticPaths: Record<PageId, string> = {
@@ -65,6 +73,12 @@ const staticPaths: Record<PageId, string> = {
   'post-listing': '/sell',
   'vehicle-details': '/cars',
   comparison: '/compare',
+  auction: '/auctions',
+  wallet: '/wallet',
+  'listing-alerts': '/alerts',
+  'auction-detail': '/auctions',
+  'auction-profile': '/auctions',
+  'auction-detail-preview': '/auctions/preview',
   'instant-sale': '/instant-sale',
   'special-sale': '/special-sale',
   favorites: '/favorites',
@@ -96,14 +110,18 @@ const staticPaths: Record<PageId, string> = {
   'agency-dashboard': '/dashboard/agency',
   'expert-dashboard': '/dashboard/expert',
   'admin-dashboard': '/dashboard/admin',
+  'smart-id-dashboard': '/dashboard/smart-id',
   tariffs: '/pricing',
   'org-panel': '/organization',
   'smart-id': '/smart-id',
   terms: '/terms',
   privacy: '/privacy',
+  'newsletter-unsubscribe': '/newsletter/unsubscribe',
 };
 
 const dynamicOnlyPages = new Set<PageId>([
+  'auction-detail',
+  'auction-profile',
   'post-listing',
   'vehicle-details',
   'brand-detail',
@@ -118,11 +136,30 @@ const pathPages = new Map<string, PageId>([
     .filter(([page]) => !dynamicOnlyPages.has(page as PageId))
     .map(([page, path]) => [path, page as PageId] as const),
   ['/buy', 'buy'] as const,
+  ['/auction', 'auction'] as const,
   ['/blog', 'blog'] as const,
   ['/dealerships', 'dealerships'] as const,
 ]);
 
 const registrationTypes = new Set(['buyer', 'seller', 'gallery', 'agency']);
+
+// Keys are existing tab IDs; values are the public URL segments.
+export const dashboardSections: Partial<Record<PageId, Record<string, string>>> = {
+  'buyer-dashboard': { dashboard: '', saved: 'favorites', auctions: 'auctions', compare: 'compare', history: 'history', reports: 'complaints', requests: 'requests', messages: 'messages', notifications: 'notifications', referral: 'referral', 'role-change': 'role-change', settings: 'settings' },
+  'seller-dashboard': { dashboard: '', auctions: 'auctions', 'smart-garage': 'smart-garage', listings: 'listings', visits: 'visits', inspections: 'requests', stats: 'stats', messages: 'messages', referral: 'referral', settings: 'settings' },
+  'gallery-dashboard': { vehicles: '', auctions: 'auctions', reviews: 'reviews', visits: 'visits', requests: 'requests', messages: 'messages', add: 'add', team: 'team', subscription: 'subscription', stats: 'stats', settings: 'settings', referral: 'referral' },
+  'agency-dashboard': { vehicles: '', auctions: 'auctions', reviews: 'reviews', visits: 'visits', requests: 'requests', messages: 'messages', add: 'add', team: 'team', subscription: 'subscription', stats: 'stats', settings: 'settings', referral: 'referral' },
+  'expert-dashboard': { missions: '', settings: 'settings' },
+  'smart-id-dashboard': { queue: '', records: 'records', settings: 'settings' },
+  'admin-dashboard': { dashboard: '', users: 'users', listings: 'listings', dealers: 'dealers', galleries: 'galleries', auctions: 'auctions', services: 'services', transfers: 'transfers', inspections: 'inspections', reports: 'reports', complaints: 'complaints', support: 'support', 'role-requests': 'role-requests', newsletter: 'newsletter', broadcasts: 'broadcasts', 'payment-gateways': 'payment-gateways', content: 'content', 'homepage-slides': 'homepage-slides', magazine: 'magazine', settings: 'settings' },
+  'org-panel': { dashboard: '', listings: 'listings', businesses: 'businesses', cases: 'cases', permits: 'permits', reports: 'reports' },
+};
+
+export function dashboardSection(page: PageId, value: unknown): string {
+  const sections = dashboardSections[page] ?? {};
+  return typeof value === 'string' && Object.hasOwn(sections, value)
+    ? value : Object.keys(sections)[0] ?? '';
+}
 
 function cleanPathname(pathname: string): string {
   const decoded = pathname || '/';
@@ -172,8 +209,12 @@ function buildBuyQuery(data: Record<string, unknown>, params: URLSearchParams): 
 export function buildPageUrl(page: PageId, data: Record<string, unknown> = {}): string {
   let pathname = staticPaths[page];
   const segment = (value: unknown) => encodeURIComponent(String(value));
+  const sectionSlug = dashboardSections[page]?.[dashboardSection(page, data.section ?? data.tab)];
+  if (sectionSlug) pathname += `/${sectionSlug}`;
 
   if (page === 'vehicle-details' && data.vehicleId) pathname = `/cars/${segment(data.vehicleId)}`;
+  if (page === 'auction-detail' && isAuctionId(data.auctionId)) pathname = `/auctions/${data.auctionId}`;
+  if (page === 'auction-profile' && isAuctionId(data.userId)) pathname = `/auctions/profiles/${data.userId}`;
   if (page === 'sell' && data.vehicleId) pathname = `/cars/${segment(data.vehicleId)}/edit`;
   if (page === 'brand-detail' && data.brandSlug) pathname = `/brands/${segment(data.brandSlug)}`;
   if (page === 'dealership-detail' && data.businessSlug) pathname = `/agencies/${segment(data.businessSlug)}`;
@@ -184,7 +225,11 @@ export function buildPageUrl(page: PageId, data: Record<string, unknown> = {}): 
   if (page === 'article-detail' && articleSlug) pathname = `/magazine/${segment(articleSlug)}`;
 
   const params = new URLSearchParams();
+  if (page === 'login' && (data.returnTo === 'tariffs' || data.returnTo === 'wallet' || data.returnTo === 'listing-alerts')) addValue(params, 'return_to', data.returnTo);
+  if (page === 'login' && isAuctionId(data.auctionId)) addValue(params, 'auction', data.auctionId);
+  if (page === 'smart-id' && data.intent === 'add') addValue(params, 'intent', 'add');
   if (page === 'buy') buildBuyQuery(data, params);
+  if (page === 'newsletter-unsubscribe') addValue(params, 'token', data.token);
   if (['services', 'inspection'].includes(page)) addValue(params, 'listing', data.listingId);
   if (page === 'register') {
     if (registrationTypes.has(String(data.registrationType))) addValue(params, 'type', data.registrationType);
@@ -224,7 +269,23 @@ function buyData(params: URLSearchParams): Record<string, unknown> | null {
 export function parsePageLocation(pathname: string, search = ''): RouteLocation {
   const path = cleanPathname(pathname);
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  for (const [pageValue, sections] of Object.entries(dashboardSections)) {
+    const page = pageValue as PageId;
+    const base = staticPaths[page];
+    if (path === base) {
+      const legacyTab = params.get('tab');
+      return { page, data: legacyTab && Object.hasOwn(sections, legacyTab) ? { section: legacyTab } : null };
+    }
+    if (path.startsWith(`${base}/`)) {
+      const slug = path.slice(base.length + 1);
+      const section = Object.keys(sections).find(key => sections[key] === slug);
+      // Unknown sections stay within the protected dashboard, at its default section.
+      return { page, data: section ? { section } : null };
+    }
+  }
   const dynamicRoutes: Array<[RegExp, PageId, string]> = [
+    [/^\/auctions\/profiles\/([1-9][0-9]{0,18})$/, 'auction-profile', 'userId'],
+    [/^\/auctions\/([1-9][0-9]{0,18})$/, 'auction-detail', 'auctionId'],
     [/^\/cars\/([^/]+)\/edit$/, 'sell', 'vehicleId'],
     [/^\/cars\/([^/]+)$/, 'vehicle-details', 'vehicleId'],
     [/^\/brands\/([^/]+)$/, 'brand-detail', 'brandSlug'],
@@ -239,7 +300,14 @@ export function parsePageLocation(pathname: string, search = ''): RouteLocation 
   }
 
   const page = pathPages.get(path) || 'home';
+  const intent = params.get('intent') === 'add' ? { intent: 'add' } : {};
+  const returnTo = params.get('return_to');
+  if (page === 'login' && (returnTo === 'tariffs' || returnTo === 'wallet' || returnTo === 'listing-alerts')) return { page, data: { returnTo } };
+  const auctionId = params.get('auction');
+  if (page === 'login' && isAuctionId(auctionId)) return { page, data: { auctionId } };
+  if (page === 'smart-id' && intent.intent) return { page, data: intent };
   if (page === 'buy') return { page, data: buyData(params) };
+  if (page === 'newsletter-unsubscribe') return { page, data: { token: params.get('token') || '' } };
   if (['services', 'inspection'].includes(page) && Number(params.get('listing')) > 0) return { page, data: { listingId: Number(params.get('listing')) } };
   if (page === 'register') {
     const type = params.get('type');
@@ -260,6 +328,7 @@ export function parseLegacyHash(hash: string): RouteLocation | null {
   const page = pageValue as PageId;
   const params = new URLSearchParams(query);
   const listingId = params.get('id');
+  if (page === 'auction-detail' && isAuctionId(listingId)) return { page, data: { auctionId: listingId } };
   const businessSlug = params.get('slug');
   const brandSlug = params.get('brand') || params.get('slug');
   const videoSlug = params.get('video') || params.get('slug');
@@ -279,4 +348,8 @@ export function parseLegacyHash(hash: string): RouteLocation | null {
     return { page, data: Object.keys(data).length ? data : null };
   }
   return { page, data: null };
+}
+
+function isAuctionId(value: unknown) {
+  return /^[1-9][0-9]{0,18}$/.test(String(value));
 }

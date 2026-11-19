@@ -17,6 +17,9 @@ export async function withRequestTimeout<T>(
     return await operation(controller.signal);
   } catch (error) {
     if (timedOut) throw new Error('پاسخ سرور بیش از حد طول کشید؛ لطفاً دوباره تلاش کنید.');
+    if (!controller.signal.aborted && error instanceof TypeError) {
+      throw new Error('ارتباط با سرور برقرار نشد. چند لحظه بعد دوباره تلاش کنید.');
+    }
     throw error;
   } finally {
     clearTimeout(timer);

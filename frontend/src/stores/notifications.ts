@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { operations, type Page } from '@/lib/operations-api';
 
-export interface Notice { id: number; title: string; is_read: boolean; created_at: string }
+export interface Notice { id: number; title: string; is_read: boolean; created_at: string; auction_id?: number | null; listing_id?: number | null }
 interface NotificationState {
   items: Notice[];
   page: number;

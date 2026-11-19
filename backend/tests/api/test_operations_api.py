@@ -1,7 +1,10 @@
 from datetime import timedelta
+from io import BytesIO
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 from rest_framework.exceptions import ValidationError
 from apps.accounts.models import User
 from apps.catalog.models import VehicleListing, VehicleListingImage
@@ -20,6 +23,34 @@ def test_management_requires_staff(api_client, buyer_user):
         assert api_client.get(BASE + route).status_code in (401, 403)
         api_client.force_authenticate(buyer_user)
         assert api_client.get(BASE + route).status_code == 403
+
+
+def test_homepage_slides_support_video_and_image_and_publish_in_order(api_client, staff_user, settings, tmp_path):
+    settings.MEDIA_ROOT = tmp_path
+    api_client.force_authenticate(staff_user)
+    route = BASE + "banners/"
+    assert api_client.post(route, {"title": "Empty slide"}, format="multipart").status_code == 400
+    invalid = SimpleUploadedFile("bad.mp4", b"invalid video", content_type="video/mp4")
+    assert api_client.post(route, {"title": "Invalid slide", "video": invalid}, format="multipart").status_code == 400
+
+    video = SimpleUploadedFile("slide.mp4", b"\x00\x00\x00\x18ftypisom", content_type="video/mp4")
+    created = api_client.post(route, {"title": "Video slide", "video": video, "sort_order": 2}, format="multipart")
+    assert created.status_code == 201, created.data
+    assert created.data["image"] is None and created.data["video"].endswith("/slide.mp4")
+    detail = f"{route}{created.data['id']}/"
+    assert api_client.get(BASE + "public/").data["banners"] == []
+    assert api_client.patch(detail, {"is_published": True}, format="json").status_code == 200
+    assert api_client.patch(detail, {"remove_video": True}, format="json").status_code == 400
+
+    with BytesIO() as buffer:
+        Image.new("RGB", (2, 2)).save(buffer, format="PNG")
+        image = SimpleUploadedFile("slide.png", buffer.getvalue(), content_type="image/png")
+    image_slide = api_client.post(route, {"title": "Image slide", "image": image, "sort_order": 1, "is_published": True}, format="multipart")
+    assert image_slide.status_code == 201, image_slide.data
+    api_client.force_authenticate(None)
+    slides = api_client.get(BASE + "public/").data["banners"]
+    assert [slide["title"] for slide in slides] == ["Image slide", "Video slide"]
+    assert slides[0]["video"] is None and slides[1]["video"].endswith("/slide.mp4")
 
 
 def test_cms_create_publish_update(api_client, staff_user):
@@ -90,14 +121,37 @@ def test_analytics_never_leaks_other_owners(api_client, buyer_user, staff_user):
 
 
 def test_notifications_are_private(api_client, buyer_user, staff_user):
-    own = Notification.objects.create(user=buyer_user, title="اعلان")
+    own = Notification.objects.create(user=buyer_user, title="اعلان", body="توضیح کامل اعلان")
     other = Notification.objects.create(user=staff_user, title="محرمانه")
     api_client.force_authenticate(buyer_user)
     assert api_client.get(BASE + "notifications/").data["count"] == 1
+    detail = api_client.get(BASE + f"notifications/{own.pk}/")
+    assert detail.status_code == 200
+    assert detail.data["body"] == "توضیح کامل اعلان"
+    assert api_client.get(BASE + f"notifications/{other.pk}/").status_code == 404
     assert api_client.patch(BASE + f"notifications/{other.pk}/", {"is_read": True}, format="json").status_code == 404
     assert api_client.patch(BASE + f"notifications/{own.pk}/", {"is_read": True, "title": "تغییر جعلی"}, format="json").status_code == 200
     own.refresh_from_db()
     assert own.is_read and own.title == "اعلان"
+
+
+def test_service_notification_details_belong_only_to_the_requester(api_client, buyer_user, staff_user):
+    from apps.service_requests.models import ServiceRequest, ServiceRequestEvent
+    item = ServiceRequest.objects.create(
+        requester=buyer_user, service_type="consultation", contact_name="کاربر تست",
+        contact_phone="+989121234567", vehicle_type="سواری", admin_note="لطفاً مدل خودرو را اعلام کنید.",
+    )
+    event = ServiceRequestEvent.objects.create(service_request=item, from_status="new", to_status="reviewing", note=item.admin_note)
+    notice = Notification.objects.get(service_event=event)
+    api_client.force_authenticate(buyer_user)
+    detail = api_client.get(BASE + f"notifications/{notice.pk}/")
+    assert detail.status_code == 200
+    assert detail.data["service_request"]["id"] == str(item.public_id)
+    assert detail.data["service_request"]["admin_note"] == item.admin_note
+    assert detail.data["body"] == item.admin_note
+    item.requester = staff_user
+    item.save(update_fields=["requester"])
+    assert api_client.get(BASE + f"notifications/{notice.pk}/").data["service_request"] is None
 
 
 def test_cases_are_private_and_review_requires_role(api_client, buyer_user, staff_user):
@@ -106,13 +160,24 @@ def test_cases_are_private_and_review_requires_role(api_client, buyer_user, staf
     assert response.status_code == 201
     pk = response.data["id"]
     assert response.data["status"] == "new"
+    own_cases = api_client.get(BASE + "cases/")
+    assert own_cases.status_code == 200
+    assert [(item["id"], item["status"]) for item in own_cases.data["results"]] == [(pk, "new")]
+    assert "requester_id" not in own_cases.data["results"][0]
     assert api_client.get(BASE + "organization/").status_code == 403
     api_client.force_authenticate(staff_user)
     assert api_client.get(BASE + "cases/").data["count"] == 0
+    review_queue = api_client.get(BASE + "organization/")
+    assert review_queue.status_code == 200
+    case = review_queue.data["results"][0]
+    assert (case["id"], case["requester_id"], case["requester_name"]) == (pk, buyer_user.pk, buyer_user.get_full_name())
     assert api_client.patch(BASE + f"organization/{pk}/", {"status": "resolved"}, format="json").status_code == 400
     assert api_client.patch(BASE + f"organization/{pk}/", {"status": "resolved", "response": "بررسی شد"}, format="json").status_code == 200
     assert Notification.objects.filter(user=buyer_user).exists()
     assert OrganizationCase.objects.get(pk=pk).reviewed_by_id == staff_user.pk
+    api_client.force_authenticate(buyer_user)
+    reviewed_case = api_client.get(BASE + "cases/").data["results"][0]
+    assert (reviewed_case["id"], reviewed_case["status"], reviewed_case["response"]) == (pk, "resolved", "بررسی شد")
 
 
 def test_scheduling_checks_future_expert_conflicts_and_notifies(buyer_user, staff_user):

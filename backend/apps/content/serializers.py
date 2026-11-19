@@ -30,6 +30,18 @@ class SupportMessageSerializer(serializers.ModelSerializer):
         return value
 
 
+class SupportHandoffSerializer(serializers.Serializer):
+    name = serializers.CharField(min_length=2, max_length=120)
+    phone = serializers.CharField(max_length=32)
+    text = serializers.CharField(max_length=2000)
+
+    def validate_phone(self, value):
+        try:
+            return normalize_phone_number(value)
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError("شماره موبایل معتبر وارد کنید.") from exc
+
+
 class EducationalVideoSerializer(serializers.ModelSerializer):
     category_label = serializers.CharField(
         source="get_category_display",
@@ -51,6 +63,7 @@ class EducationalVideoSerializer(serializers.ModelSerializer):
             "author",
             "duration",
             "thumbnail_url",
+            "image_alt",
             "video_url",
             "view_count",
             "published_at",
@@ -120,6 +133,7 @@ class ArticleSerializer(serializers.ModelSerializer):
             "author",
             "read_time",
             "cover_image_url",
+            "image_alt",
             "meta_title",
             "meta_description",
             "view_count",

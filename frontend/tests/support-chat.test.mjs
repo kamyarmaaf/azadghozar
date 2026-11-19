@@ -11,9 +11,9 @@ test('floating support renders the connected AI chat widget', () => {
   const chat = readFileSync(join(root, 'src/components/layout/ChatWindow.tsx'), 'utf8');
   const api = readFileSync(join(root, 'src/lib/support-chat-api.ts'), 'utf8');
 
-  assert.match(floating, /<ChatWindow \/>/);
+  assert.match(floating, /<ChatWindow aboveMobileNavigation=\{aboveMobileNavigation\} \/>/);
   assert.doesNotMatch(floating, /به‌زودی/);
-  assert.match(chat, /bottom-4 right-4/);
+  assert.match(chat, /bottom-4 sm:bottom-6/);
   assert.match(chat, /sendSupportMessage/);
   assert.match(chat, /fetchSupportHistory/);
   assert.match(chat, /پشتیبانی انسانی/);

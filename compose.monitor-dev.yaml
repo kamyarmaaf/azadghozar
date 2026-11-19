@@ -1,0 +1,23 @@
+# Add to compose.yaml + compose.dev.yaml on the local project.
+services:
+  monitor:
+    image: karvo-backend
+    env_file: [.env.dev]
+    environment:
+      OPS_BACKUP_ROOT: /backups
+      OPS_BACKUP_MAX_AGE_HOURS: "26"
+    command: python manage.py ops_check --loop --interval 60
+    volumes:
+      - ./backend:/app:ro
+      - ./artifacts/ops/project-backups:/backups:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

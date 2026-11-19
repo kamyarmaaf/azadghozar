@@ -9,11 +9,80 @@ from apps.catalog.models import (
     Brand,
     BodyType,
     ListingFavorite,
+    VehicleAuction,
+    VehicleAuctionBid,
     VehicleListing,
     VehicleListingImage,
     VehicleModel,
     VehicleTrim,
 )
+
+
+class VehicleAuctionForm(forms.ModelForm):
+    class Meta:
+        model = VehicleAuction
+        fields = '__all__'
+
+    def clean(self):
+        data = super().clean()
+        listing = data.get('listing') or (self.instance.listing if self.instance.pk else None)
+        if data.get('published') and listing and listing.status != VehicleListing.Status.ACTIVE:
+            self.add_error('published', 'فقط مزایدهٔ آگهی فعال قابل انتشار است.')
+        if self.instance.pk and not self.instance.published and self.instance.bid_count and data.get('published'):
+            self.add_error('published', 'مزایده‌ای که پس از دریافت پیشنهاد لغو شده، دوباره قابل انتشار نیست.')
+        if self.instance.pk and self.instance.ends_at <= timezone.now() and data.get('published') != self.instance.published:
+            self.add_error('published', 'وضعیت انتشار مزایدهٔ پایان‌یافته قابل تغییر نیست.')
+        return data
+
+
+@admin.register(VehicleAuction)
+class VehicleAuctionAdmin(admin.ModelAdmin):
+    form = VehicleAuctionForm
+    autocomplete_fields = ('listing',)
+    list_display = ('id', 'listing', 'published', 'starts_at', 'ends_at', 'bid_count')
+    list_filter = ('published',)
+    readonly_fields = ('highest_bid', 'bid_count')
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        match = request.resolver_match
+        if request.method == 'POST' and match and match.url_name == 'catalog_vehicleauction_change':
+            return queryset.select_for_update()
+        return queryset
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj:
+            fields = (*self.readonly_fields, 'listing', 'start_price', 'min_increment', 'starts_at', 'ends_at')
+            if obj.starts_at <= timezone.now() or obj.bid_count:
+                return (*fields, 'deposit_amount')
+            return fields
+        return self.readonly_fields
+
+    def save_model(self, request, obj, form, change):
+        if change:
+            fields = ['published', 'updated_at']
+            if 'deposit_amount' in form.changed_data and obj.starts_at > timezone.now() and not obj.bid_count:
+                fields.append('deposit_amount')
+            obj.save(update_fields=fields)
+        else:
+            super().save_model(request, obj, form, change)
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and (obj is None or not obj.bids.exists())
+
+
+@admin.register(VehicleAuctionBid)
+class VehicleAuctionBidAdmin(admin.ModelAdmin):
+    list_display = ('id', 'auction', 'bidder', 'amount', 'created_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(BodyType)

@@ -1,4 +1,4 @@
-"""SMS.ir V2 verification-template gateway. Never log codes or API keys."""
+"""SMS.ir template gateway. Never log payloads or API keys."""
 import json
 import logging
 from urllib.error import HTTPError, URLError
@@ -14,11 +14,18 @@ class SmsIrError(RuntimeError):
 
 
 def send_verification_sms(*, phone_number: str, code: str) -> None:
-    api_key = getattr(settings, "SMSIR_API_KEY", "").strip()
-    template_id = getattr(settings, "SMSIR_TEMPLATE_ID", "")
     parameter = getattr(settings, "SMSIR_CODE_PARAMETER", "code").strip()
-    if not api_key or not str(template_id).isdigit() or not parameter:
-        raise SmsIrError("SMS.ir API key, numeric template ID, or code parameter is missing")
+    send_template_sms(
+        phone_number=phone_number,
+        template_id=getattr(settings, "SMSIR_TEMPLATE_ID", ""),
+        parameters={parameter: str(code)},
+    )
+
+
+def send_template_sms(*, phone_number: str, template_id: str, parameters: dict[str, str]) -> None:
+    api_key = getattr(settings, "SMSIR_API_KEY", "").strip()
+    if not api_key or not str(template_id).isdigit() or not all(parameters):
+        raise SmsIrError("SMS.ir API key, numeric template ID, or a parameter name is missing")
 
     # Normalize E.164 (+989...) to domestic 09... accepted by SMS.ir.
     mobile = phone_number.strip()
@@ -32,7 +39,7 @@ def send_verification_sms(*, phone_number: str, code: str) -> None:
     body = json.dumps({
         "mobile": mobile,
         "templateId": int(template_id),
-        "parameters": [{"name": parameter, "value": str(code)}],
+        "parameters": [{"name": name, "value": value} for name, value in parameters.items()],
     }).encode("utf-8")
     request = Request(
         "https://api.sms.ir/v1/send/verify",

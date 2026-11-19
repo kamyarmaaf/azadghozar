@@ -1,0 +1,13 @@
+# Only combine with compose.test.yaml and project karvo-test.
+services:
+  backend:
+    image: karvo-test-test:latest
+    command: daphne -b 0.0.0.0 -p 8000 config.asgi:application
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_DEBUG: "0"
+  celery_worker:
+    image: karvo-test-test:latest
+    command: celery -A config worker --loglevel=warning --concurrency=2
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings

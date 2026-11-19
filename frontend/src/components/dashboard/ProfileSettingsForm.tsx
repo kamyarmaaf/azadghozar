@@ -16,6 +16,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/stores/auth';
 import type { AuthUser, PreferredContactMethod } from '@/lib/account-api';
 import { ProfilePhotoUploader } from '@/components/dashboard/ProfilePhotoUploader';
+import { AuctionReputation } from '@/components/dashboard/AuctionReputation';
 
 type ProfileMode = 'personal' | 'business';
 
@@ -131,6 +132,7 @@ function ProfileSettingsEditor({
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <ProfilePhotoUploader />
+      {['buyer', 'seller', 'gallery', 'agency'].includes(currentUser.role) && <AuctionReputation userId={currentUser.id} own />}
       <fieldset disabled={isLoading} className="space-y-6">
       {['gallery', 'agency'].includes(currentUser.role) && <p className="text-xs text-muted-foreground">استان، شهر و آدرس با اطلاعات کسب‌وکار مشترک است؛ تغییر آن‌ها برای کسب‌وکار تأییدشده نیاز به بررسی مجدد مدیریت دارد.</p>}
       {mode === 'business' && (

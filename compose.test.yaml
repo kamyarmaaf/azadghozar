@@ -55,6 +55,22 @@ services:
     ports:
       - "8001:8000"
 
+  listing_alert_worker:
+    image: karvo-test-test:latest
+    environment:
+      <<: *test-environment
+      PYTHONPATH: /app
+    volumes:
+      - ./backend:/app
+
+  celery_beat:
+    image: karvo-test-test:latest
+    environment:
+      <<: *test-environment
+      PYTHONPATH: /app
+    volumes:
+      - ./backend:/app
+
   celery_worker:
     build:
       context: ./backend

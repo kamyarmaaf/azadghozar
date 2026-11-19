@@ -4,6 +4,10 @@ from datetime import timedelta
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Public canonical origin; leave empty locally to use the validated request host.
+PUBLIC_SITE_URL = os.getenv('PUBLIC_SITE_URL', '').strip().rstrip('/')
+SEO_TRUST_PROXY_HEADERS = os.getenv('DJANGO_TRUST_PROXY', '0') == '1'
+
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
 DEBUG = os.getenv("DJANGO_DEBUG", "0").lower() in {
@@ -140,6 +144,10 @@ AUTH_PASSWORD_VALIDATORS = [
 LANGUAGE_CODE = "en-us"
 
 TIME_ZONE = "Asia/Tehran"
+WALLET_SANDBOX_ENABLED = DEBUG and os.getenv("WALLET_SANDBOX_ENABLED", "1") == "1"
+CELERY_BEAT_SCHEDULE = {
+    'recover-listing-alerts': {'task': 'apps.operations.listing_alerts.recover_listing_alerts', 'schedule': 60.0, 'options': {'queue': 'listing_alerts'}},
+}
 
 USE_I18N = True
 
@@ -190,10 +198,12 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "service_request_create": "10/hour",
+        "service_request_track": "30/hour",
         "contact_message_create": "5/hour",
         "listing_conversation_create": "10/hour",
         "listing_message_create": "30/hour",
         "support_chat": "60/hour",
+        "support_chat_read": "360/hour",
         "visit_request_create": "8/hour",
     },
 }
@@ -286,6 +296,8 @@ SIMPLE_JWT = {
 SMSIR_API_KEY = os.getenv("SMSIR_API_KEY", "")
 SMSIR_TEMPLATE_ID = os.getenv("SMSIR_TEMPLATE_ID", "")
 SMSIR_CODE_PARAMETER = os.getenv("SMSIR_CODE_PARAMETER", "code")
+SMSIR_SUPPORT_REPLY_TEMPLATE_ID = os.getenv("SMSIR_SUPPORT_REPLY_TEMPLATE_ID", "").strip()
+SMSIR_SUPPORT_REPLY_SITE_URL = os.getenv("SMSIR_SUPPORT_REPLY_SITE_URL", "").strip()
 
 OTP_CONSOLE_MODE = os.getenv(
     "OTP_CONSOLE_MODE",
@@ -332,3 +344,24 @@ REFERRAL_REWARD_VALUE = int(
 # Allow retry-safe listing submissions from the separate frontend origin.
 from corsheaders.defaults import default_headers
 CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
+
+
+# Explicit opt-in: never report console/file output as delivered mail.
+NEWSLETTER_EMAIL_ENABLED = os.getenv("NEWSLETTER_EMAIL_ENABLED", "0").lower() in {"1", "true", "yes"}
+NEWSLETTER_PUBLIC_URL = os.getenv("NEWSLETTER_PUBLIC_URL", "").rstrip("/")
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "1").lower() in {"1", "true", "yes"}
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "0").lower() in {"1", "true", "yes"}
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "")
+
+
+OPS_QUEUE_WARNING_THRESHOLD = int(os.getenv("OPS_QUEUE_WARNING_THRESHOLD", "1000"))
+OPS_DISK_MIN_FREE_FRACTION = float(os.getenv("OPS_DISK_MIN_FREE_FRACTION", "0.10"))
+
+OPS_BACKUP_ROOT = os.getenv("OPS_BACKUP_ROOT", "")
+OPS_BACKUP_MAX_AGE_HOURS = float(os.getenv("OPS_BACKUP_MAX_AGE_HOURS", "26"))

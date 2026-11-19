@@ -1,0 +1,24 @@
+# Isolated pressure test only: docker compose -p karvo-test -f compose.yaml
+# -f compose.test.yaml -f compose.marketplace-load.yaml ...
+services:
+  backend:
+    image: karvo-test-test:latest
+    command: daphne -b 0.0.0.0 -p 8000 config.asgi:application
+    cpus: 2
+    mem_limit: 768m
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_DEBUG: "0"
+  listing_alert_worker:
+    command: celery -A config worker -Q listing_alerts --loglevel=warning --concurrency=2
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+  test:
+    image: karvo-test-test:latest
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings
+      DJANGO_DEBUG: "0"

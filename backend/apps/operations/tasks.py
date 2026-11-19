@@ -48,3 +48,6 @@ def enqueue_broadcast(broadcast_id):
     # No synchronous fan-out in the HTTP request, even if the broker is unavailable.
     with deliver_notification_broadcast.app.connection_for_write(connect_timeout=3) as connection:
         deliver_notification_broadcast.app.send_task(deliver_notification_broadcast.name, args=[broadcast_id], connection=connection, retry=False)
+
+from .newsletter import deliver_newsletter  # noqa: F401: Celery task registration
+from .listing_alerts import deliver_listing_alerts, recover_listing_alerts  # noqa: F401

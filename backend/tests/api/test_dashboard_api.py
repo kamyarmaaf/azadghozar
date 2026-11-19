@@ -1,5 +1,8 @@
+from datetime import timedelta
+
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.businesses.models import BusinessProfile
@@ -134,3 +137,42 @@ def test_admin_role_without_staff_flag_cannot_read_admin_summary(api_client) -> 
     response = api_client.get(reverse("accounts:dashboard-summary"))
 
     assert response.status_code == 403
+
+
+@pytest.mark.api
+@pytest.mark.django_db
+def test_admin_overview_counts_open_services_and_recent_signups(api_client, staff_user, buyer_user):
+    staff_user.role = User.Role.ADMIN
+    staff_user.save(update_fields=["role"])
+    buyer_user.date_joined = timezone.now() - timedelta(days=8)
+    buyer_user.save(update_fields=["date_joined"])
+    for kind, status in (
+        (ServiceRequest.ServiceType.TRANSFER, ServiceRequest.Status.NEW),
+        (ServiceRequest.ServiceType.INSPECTION, ServiceRequest.Status.IN_PROGRESS),
+        (ServiceRequest.ServiceType.INSPECTION, ServiceRequest.Status.COMPLETED),
+    ):
+        ServiceRequest.objects.create(
+            requester=buyer_user,
+            service_type=kind,
+            status=status,
+            contact_name="متقاضی",
+            contact_phone=buyer_user.phone_number,
+            vehicle_type="سواری",
+        )
+
+    api_client.force_authenticate(user=staff_user)
+    response = api_client.get(reverse("accounts:dashboard-summary"))
+
+    assert response.status_code == 200
+    assert response.data["scope"] == "platform"
+    metrics = response.data["metrics"]
+    assert metrics["user_count"] == 2
+    assert metrics["open_service_request_count"] == 2
+    assert metrics["open_transfer_request_count"] == 1
+    assert metrics["open_inspection_request_count"] == 1
+    assert metrics["active_listing_count"] == metrics["rejected_listing_count"] == 0
+    growth = response.data["user_growth"]
+    assert len(growth) == 7
+    assert growth[0]["date"] == (timezone.localdate() - timedelta(days=6)).isoformat()
+    assert growth[-1] == {"date": timezone.localdate().isoformat(), "count": 1}
+    assert sum(day["count"] for day in growth) == 1

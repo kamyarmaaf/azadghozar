@@ -14,6 +14,7 @@ from apps.service_requests.views import (
     MyListingVisitRequestListView,
     MyServiceRequestListView,
     ServiceRequestCreateView,
+    ServiceRequestTrackingView,
 )
 
 
@@ -21,6 +22,7 @@ app_name = "service_requests"
 
 urlpatterns = [
     path("", ServiceRequestCreateView.as_view(), name="create"),
+    path("track/", ServiceRequestTrackingView.as_view(), name="track"),
     path("mine/", MyServiceRequestListView.as_view(), name="mine"),
     path("admin/", AdminServiceRequestListView.as_view(), name="admin-list"),
     path("admin/experts/", AdminExpertListView.as_view(), name="admin-experts"),

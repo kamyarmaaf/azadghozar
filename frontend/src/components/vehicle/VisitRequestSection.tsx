@@ -1,21 +1,25 @@
 'use client';
 
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { useState, useMemo, useCallback, useRef, useEffect, useId } from 'react';
 import { toJalaali, toGregorian, jalaaliMonthLength } from 'jalaali-js';
 import {
-  CalendarDays, Clock, MapPin, User, CheckCircle2,
+  CalendarDays, Clock, MapPin, CheckCircle2,
   ChevronRight, ChevronLeft, Send,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import {
   Dialog,
   DialogContent,
+  DialogTitle,
+  DialogTrigger,
 } from '@/components/ui/dialog';
 import { createListingVisitRequest, fetchVisitAvailability } from '@/lib/visit-request-api';
 import { tehranClock, visitSlotISO } from '@/lib/visit-scheduling';
 import { useAuth } from '@/stores/auth';
+import { normalizeAuthDigits } from '@/lib/auth-input';
+
+const fieldClass = 'w-full rounded-2xl border border-[#E2D3C5] bg-[#FFFEFC] px-3 py-2 text-sm text-[#382D27] placeholder:text-[#81766C] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#AA7650]';
 
 const persianWeekDays = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 const persianMonthNames = [
@@ -53,6 +57,10 @@ export function VisitRequestSection(props: VisitRequestSectionProps) {
 
 function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, city }: VisitRequestSectionProps) {
   const currentUser = useAuth((state) => state.currentUser);
+  const dateFieldId = useId();
+  const nameFieldId = useId();
+  const phoneFieldId = useId();
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
   const [currentJMonth, setCurrentJMonth] = useState(() => {
@@ -263,27 +271,24 @@ function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, c
 
   return (
     <>
-      {/* Section Header */}
-      <div className="flex items-center gap-3 mb-4">
-        <div className="p-2.5 rounded-xl bg-gold/10">
-          <CalendarDays className="size-6 text-gold-dark" />
-        </div>
-        <div>
-          <h2 className="text-lg font-bold">درخواست بازدید حضوری</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            تاریخ و ساعت مورد نظر خود را انتخاب کنید
-          </p>
-        </div>
-      </div>
+      <form className="space-y-3 text-[#70472F]" onSubmit={(event) => { event.preventDefault(); void handleSubmit(); }}>
+        <h2 className="text-base font-bold text-[#382D27]">درخواست بازدید حضوری</h2>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-        {/* Calendar */}
-        <Card className="py-0 shadow-premium lg:col-span-3">
-          <div className="p-5">
+        <Dialog open={calendarOpen} onOpenChange={setCalendarOpen}>
+          <label htmlFor={dateFieldId} className="mb-1.5 block text-sm font-semibold">تاریخ بازدید</label>
+          <DialogTrigger asChild>
+            <button id={dateFieldId} type="button" disabled={isSubmitting}
+              className={`${fieldClass} flex min-h-10 items-center justify-between gap-2 text-right disabled:opacity-60`}>
+              <span className={selectedDateStr ? 'text-[#382D27]' : 'text-[#81766C]'}>{selectedDateStr || 'انتخاب تاریخ'}</span>
+              <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
+            </button>
+          </DialogTrigger>
+          <DialogContent dir="rtl" aria-describedby={undefined} className="z-[80] max-h-[90dvh] max-w-[calc(100%-2rem)] gap-3 overflow-y-auto rounded-2xl bg-[#FFFEFC] text-[#382D27] sm:max-w-sm [&>button:last-child]:right-auto [&>button:last-child]:left-4">
+            <DialogTitle className="pe-8 text-base">انتخاب تاریخ بازدید</DialogTitle>
             {/* Calendar Header */}
             <div className="flex items-center justify-between mb-5">
               <button
-                onClick={prevMonth}
+                type="button" aria-label="ماه قبل" onClick={prevMonth}
                 disabled={!canGoPrev}
                 className="p-2 rounded-lg hover:bg-secondary transition-colors disabled:opacity-30 disabled:pointer-events-none"
               >
@@ -293,7 +298,7 @@ function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, c
                 {persianMonthNames[currentJMonth - 1]} {toPersian(currentJYear)}
               </h3>
               <button
-                onClick={nextMonth}
+                type="button" aria-label="ماه بعد" onClick={nextMonth}
                 disabled={!canGoNext}
                 className="p-2 rounded-lg hover:bg-secondary transition-colors disabled:opacity-30 disabled:pointer-events-none"
               >
@@ -315,13 +320,18 @@ function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, c
 
             {/* Days Grid */}
             <div className="grid grid-cols-7 gap-1">
-              {calendarDays.map((d, idx) => {
+              {calendarDays.map((d) => {
                 const isSelected = selectedDate === d.dateKey && d.isCurrentMonth;
                 return (
                   <button
-                    key={idx}
+                    key={d.dateKey}
+                    type="button"
+                    aria-pressed={isSelected}
                     disabled={d.isDisabled}
-                    onClick={() => void handleDateSelect(d.dateKey, d.isDisabled)}
+                    onClick={() => {
+                      setCalendarOpen(false);
+                      void handleDateSelect(d.dateKey, d.isDisabled);
+                    }}
                     title={d.isFriday && d.isCurrentMonth ? 'جمعه' : ''}
                     className={`group/day relative aspect-square rounded-xl text-sm font-medium transition-all duration-200
                       ${d.isCurrentMonth ? 'text-foreground' : 'text-muted-foreground/30'}
@@ -360,157 +370,74 @@ function VisitRequestForm({ listingId, vehicleBrand, vehicleModel, sellerName, c
                 جمعه
               </div>
             </div>
-          </div>
-        </Card>
+          </DialogContent>
+        </Dialog>
 
-        {/* Right Panel - Time + Form */}
-        <div className="lg:col-span-2 space-y-4">
-          {/* Time Slots */}
-          <Card className="py-0 shadow-premium">
-            <div className="p-5">
-              <div className="flex items-center gap-2 mb-4">
-                <Clock className="size-4 text-gold-dark" />
-                <h3 className="text-sm font-bold">انتخاب ساعت</h3>
-              </div>
-
-              {!selectedDate ? (
-                <div className="text-center py-6">
-                  <CalendarDays className="size-8 text-muted-foreground/30 mx-auto mb-2" />
-                  <p className="text-xs text-muted-foreground">ابتدا تاریخ را انتخاب کنید</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  {timeSlots.map((slot) => {
-                    const isPastTime = selectedDateIsToday && slot.hour <= currentHour;
-                    const isUnavailable = unavailableHours.includes(slot.hour) || isPastTime;
-                    return (
-                    <button
-                      key={slot.id}
-                      disabled={isSubmitting || availabilityLoading || Boolean(availabilityError) || isUnavailable}
-                      onClick={() => setSelectedTime(slot.id)}
-                      className={`p-2.5 rounded-xl text-xs font-medium border transition-all duration-200
-                        ${selectedTime === slot.id
-                          ? 'bg-gold/10 border-gold text-gold-dark shadow-sm'
-                          : 'border-border hover:border-gold/50 hover:bg-gold/5'
-                        }
-                        disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-muted-foreground disabled:opacity-60
-                      `}
-                    >
-                      {slot.label}{unavailableHours.includes(slot.hour) ? ' (رزرو)' : isPastTime ? ' (گذشته)' : ''}
-                    </button>
-                    );
-                  })}
-                </div>
-              )}
+        <fieldset className="min-w-0">
+          <legend className="mb-2 flex items-center gap-2 text-sm font-semibold"><Clock className="size-4" aria-hidden="true" /> ساعت بازدید</legend>
+          {!selectedDate ? <p className="text-xs text-muted-foreground">ابتدا تاریخ را انتخاب کنید.</p> : (
+            <div className="grid grid-cols-3 gap-1.5" aria-busy={availabilityLoading}>
+              {timeSlots.map((slot) => {
+                const isPastTime = selectedDateIsToday && slot.hour <= currentHour;
+                const isUnavailable = unavailableHours.includes(slot.hour) || isPastTime;
+                const active = selectedTime === slot.id;
+                return (
+                  <button key={slot.id} type="button" aria-pressed={active}
+                    disabled={isSubmitting || availabilityLoading || Boolean(availabilityError) || isUnavailable}
+                    onClick={() => setSelectedTime(slot.id)}
+                    className={`min-h-10 min-w-0 rounded-2xl border px-1 py-1.5 text-[11px] font-medium disabled:cursor-not-allowed disabled:opacity-45 ${active ? 'border-[#70472F] bg-[#F3EAE1]' : 'border-[#E2D3C5] bg-[#FFFEFC] hover:border-[#AA7650]'}`}>
+                    <span className="whitespace-nowrap" dir="ltr">{slot.label}</span>
+                    {unavailableHours.includes(slot.hour) && <span className="block">رزرو شده</span>}
+                    {isPastTime && !unavailableHours.includes(slot.hour) && <span className="block">گذشته</span>}
+                  </button>
+                );
+              })}
             </div>
-          </Card>
+          )}
+          {availabilityLoading && <p role="status" className="mt-2 text-xs">در حال دریافت ساعت‌ها…</p>}
+          {availabilityError && <div role="alert" className="mt-2 space-y-2 text-xs text-red-700">
+            <p>{availabilityError}</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => { if (selectedDate) void handleDateSelect(selectedDate, false); }}>دریافت دوباره ساعت‌ها</Button>
+          </div>}
+        </fieldset>
 
-          {/* Contact Form */}
-          <Card className="py-0 shadow-premium">
-            <div className="p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <User className="size-4 text-gold-dark" />
-                <h3 className="text-sm font-bold">اطلاعات تماس</h3>
-              </div>
-
-              <div className="space-y-3">
-                <div>
-                  <label className="text-xs text-muted-foreground mb-1.5 block">نام و نام خانوادگی</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="مثلاً: علی محمدی"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/40 transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-muted-foreground mb-1.5 block">شماره موبایل</label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value.replace(/[^0-9۰-۹]/g, ''))}
-                    placeholder="۰۹۱۲۳۴۵۶۷۸۹"
-                    dir="ltr"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/40 transition-colors text-right"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs text-muted-foreground mb-1.5 block">توضیحات (اختیاری)</label>
-                  <textarea
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    maxLength={1000}
-                    rows={3}
-                    placeholder="اگر نکته‌ای درباره هماهنگی بازدید دارید بنویسید"
-                    className="w-full resize-none rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/40"
-                  />
-                </div>
-              </div>
-
-              {availabilityError && <div role="alert" className="space-y-2 text-xs text-red-700"><p>{availabilityError}</p><Button type="button" size="sm" variant="outline" onClick={() => { if (selectedDate) void handleDateSelect(selectedDate, false); }}>دریافت دوباره ساعت‌ها</Button></div>}
-              {submitError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-6 text-red-700">{submitError}</p>}
-
-              <Button
-                className="w-full gap-2"
-                size="lg"
-                disabled={!selectedDate || !selectedTime || !name.trim() || !phone.trim() || isSubmitting || availabilityLoading || Boolean(availabilityError)}
-                onClick={handleSubmit}
-              >
-                {isSubmitting ? (
-                  <span className="flex items-center gap-2">
-                    <span className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    در حال ارسال...
-                  </span>
-                ) : (
-                  <>
-                    <Send className="size-4" />
-                    ثبت درخواست بازدید
-                  </>
-                )}
-              </Button>
-
-              {/* Summary */}
-              {selectedDate && selectedTime && (
-                <div className="bg-secondary/50 rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">خودرو</span>
-                    <span className="font-medium">{vehicleBrand} {vehicleModel}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">تاریخ</span>
-                    <span className="font-medium">{selectedDateStr}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">ساعت</span>
-                    <span className="font-medium">{selectedTimeSlot?.label}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">محل بازدید</span>
-                    <span className="font-medium flex items-center gap-1">
-                      <MapPin className="size-3" />
-                      {city} - {sellerName}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          </Card>
+        <div>
+          <label htmlFor={nameFieldId} className="mb-1.5 block text-sm font-semibold">نام و نام خانوادگی</label>
+          <input id={nameFieldId} autoComplete="name" required value={name} onChange={(event) => setName(event.target.value)}
+            placeholder="نام شما" className={fieldClass} />
         </div>
-      </div>
+        <div>
+          <label htmlFor={phoneFieldId} className="mb-1.5 block text-sm font-semibold">شماره موبایل</label>
+          <input id={phoneFieldId} type="tel" dir="ltr" autoComplete="tel" required value={phone}
+            onChange={(event) => setPhone(normalizeAuthDigits(event.target.value).replace(/[^+0-9]/g, ''))}
+            placeholder="09123456789" className={fieldClass} />
+        </div>
+        <details className="text-xs">
+          <summary className="cursor-pointer">افزودن توضیحات</summary>
+          <textarea aria-label="توضیحات بازدید" value={note} onChange={(event) => setNote(event.target.value)} maxLength={1000}
+            rows={3} className={`${fieldClass} mt-2 resize-y`} />
+        </details>
+
+        {submitError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-6 text-red-700">{submitError}</p>}
+        <Button type="submit" className="h-11 w-full gap-2 rounded-2xl bg-[#70472F] font-bold text-white hover:bg-[#5E3925]"
+          disabled={!selectedDate || !selectedTime || !name.trim() || !phone.trim() || isSubmitting || availabilityLoading || Boolean(availabilityError)}>
+          <Send className="size-4" aria-hidden="true" />
+          {isSubmitting ? 'در حال ارسال…' : 'رزرو بازدید'}
+        </Button>
+        {(city || sellerName) && <p className="flex items-center gap-1 text-xs text-[#81766C]">
+          <MapPin className="size-3.5 shrink-0" aria-hidden="true" />{[city, sellerName].filter(Boolean).join(' · ')}
+        </p>}
+      </form>
 
       {/* Success Dialog */}
       <Dialog open={showSuccess} onOpenChange={setShowSuccess}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
           <div className="py-4 space-y-4 text-center">
             <div className="w-16 h-16 mx-auto bg-success/10 rounded-full flex items-center justify-center">
               <CheckCircle2 className="size-9 text-success" />
             </div>
             <div>
-              <h3 className="text-lg font-bold">درخواست شما ثبت شد</h3>
+              <DialogTitle className="text-lg font-bold">درخواست شما ثبت شد</DialogTitle>
               <p className="text-sm text-muted-foreground mt-2 leading-7">
                 درخواست بازدید حضوری شما با موفقیت ثبت شد.
                 {currentUser

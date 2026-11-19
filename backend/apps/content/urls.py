@@ -9,7 +9,12 @@ from apps.content.views import (
     EducationalVideoViewSet,
     FrequentlyAskedQuestionViewSet,
     SupportChatAPIView,
+    SupportHandoffAPIView,
+    SupportCloseAPIView,
+    SupportStartAPIView,
 )
+from apps.content.support_admin import AdminSupportViewSet
+from apps.content.seo import ContentSeoAPIView
 
 
 app_name = "content"
@@ -18,11 +23,16 @@ router = SimpleRouter()
 router.register("videos", EducationalVideoViewSet, basename="educational-video")
 router.register("faqs", FrequentlyAskedQuestionViewSet, basename="faq")
 router.register("articles", ArticleViewSet, basename="article")
+router.register('admin/support', AdminSupportViewSet, basename='admin-support')
 
 urlpatterns = [
+    path('seo/', ContentSeoAPIView.as_view(), name='content-seo'),
     path("about/", AboutPageAPIView.as_view(), name="about"),
     path("contact/", ContactPageAPIView.as_view(), name="contact"),
     path("contact/messages/", ContactMessageCreateAPIView.as_view(), name="contact-message-create"),
     path("chat/", SupportChatAPIView.as_view(), name="support-chat"),
+    path("chat/support/", SupportHandoffAPIView.as_view(), name="support-handoff"),
+    path('chat/close/', SupportCloseAPIView.as_view(), name='support-close'),
+    path('chat/start/', SupportStartAPIView.as_view(), name='support-start'),
     *router.urls,
 ]

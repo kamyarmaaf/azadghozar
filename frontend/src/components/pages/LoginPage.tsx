@@ -17,7 +17,14 @@ function errorMessage(error: unknown): string {
 }
 
 export function LoginPage() {
-  const navigateTo = useNavigation((state) => state.navigateTo);
+  const { navigateTo, pageData } = useNavigation();
+  const onSignedIn = (dashboard: Parameters<typeof navigateTo>[0]) => {
+    if (pageData?.returnTo === 'tariffs') navigateTo('tariffs');
+    else if (pageData?.returnTo === 'wallet') navigateTo('wallet');
+    else if (pageData?.returnTo === 'listing-alerts') navigateTo('listing-alerts');
+    else if (pageData?.auctionId) navigateTo('auction-detail', { auctionId: pageData.auctionId });
+    else navigateTo(dashboard);
+  };
   const {
     loginWithPassword,
     requestSmsLogin,
@@ -49,7 +56,7 @@ export function LoginPage() {
     try {
       busy.current = true;
       const user = await loginWithPassword(identifier.trim(), password);
-      navigateTo(user.dashboardPage);
+      onSignedIn(user.dashboardPage);
     } catch (loginError) {
       setError(errorMessage(loginError));
     } finally { busy.current = false; }
@@ -92,7 +99,7 @@ export function LoginPage() {
     try {
       busy.current = true;
       const user = await confirmSmsLogin(phone, smsCode);
-      navigateTo(user.dashboardPage);
+      onSignedIn(user.dashboardPage);
     } catch (loginError) {
       setError(errorMessage(loginError));
     } finally { busy.current = false; }

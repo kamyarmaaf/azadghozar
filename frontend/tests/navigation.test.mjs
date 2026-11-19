@@ -48,6 +48,22 @@ function harness(start) {
 
 const json = (value) => JSON.parse(JSON.stringify(value));
 
+test('dashboard sections survive reload and Back/Forward without changing role', () => {
+  const { browser, store } = harness('/dashboard/buyer');
+  store.getState().navigateTo('buyer-dashboard', { section: 'notifications' });
+  store.getState().navigateTo('buyer-dashboard', { section: 'reports' });
+  assert.equal(browser.location.pathname, '/dashboard/buyer/complaints');
+  const fresh = harness(browser.location.pathname);
+  assert.equal(fresh.store.getState().currentPage, 'buyer-dashboard');
+  assert.deepEqual(json(fresh.store.getState().pageData), { section: 'reports' });
+  browser.history.back();
+  assert.deepEqual(json(store.getState().pageData), { section: 'notifications' });
+  browser.history.back();
+  assert.equal(store.getState().pageData, null);
+  browser.history.forward();
+  assert.deepEqual(json(store.getState().pageData), { section: 'notifications' });
+});
+
 test('direct links hydrate the page and data used by real page components', () => {
   for (const [url, page, data] of [
     ['/cars/42', 'vehicle-details', { vehicleId: '42' }],

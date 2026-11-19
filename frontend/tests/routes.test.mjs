@@ -10,17 +10,53 @@ const source = readFileSync(join(root, 'src/lib/routes.ts'), 'utf8');
 const rendered = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
-const { buildPageUrl, parseLegacyHash, parsePageLocation } = await import(
+const { buildPageUrl, parseLegacyHash, parsePageLocation, dashboardSections } = await import(
   `data:text/javascript,${encodeURIComponent(rendered)}`
 );
+
+test('every dashboard section round trips through its own protected URL', () => {
+  for (const [page, sections] of Object.entries(dashboardSections)) {
+    for (const [section, slug] of Object.entries(sections)) {
+      const url = buildPageUrl(page, { section });
+      assert.equal(url, buildPageUrl(page) + (slug ? `/${slug}` : ''));
+      assert.deepEqual(parsePageLocation(url), { page, data: slug ? { section } : null });
+    }
+    assert.deepEqual(parsePageLocation(`${buildPageUrl(page)}/does-not-exist`), { page, data: null });
+    assert.equal(buildPageUrl(page, { section: '../../admin' }), buildPageUrl(page));
+    assert.equal(buildPageUrl(page, { section: 'toString' }), buildPageUrl(page));
+  }
+});
+
+test('legacy subscription links still open the correct business section', () => {
+  assert.deepEqual(parsePageLocation('/dashboard/gallery', '?tab=subscription'), {
+    page: 'gallery-dashboard', data: { section: 'subscription' },
+  });
+  assert.equal(buildPageUrl('gallery-dashboard', { tab: 'subscription' }), '/dashboard/gallery/subscription');
+  assert.equal(buildPageUrl('buyer-dashboard', { section: 'reports' }), '/dashboard/buyer/complaints');
+});
 
 test('builds stable public URLs for detail pages', () => {
   assert.equal(buildPageUrl('vehicle-details', { vehicleId: 42 }), '/cars/42');
   assert.equal(buildPageUrl('brand-detail', { brandSlug: 'nissan' }), '/brands/nissan');
   assert.equal(buildPageUrl('dealership-detail', { businessSlug: 'azad-import' }), '/agencies/azad-import');
   assert.equal(buildPageUrl('gallery-detail', { businessSlug: 'dehghanpour' }), '/galleries/dehghanpour');
+  assert.equal(buildPageUrl('auction'), '/auctions');
+  assert.deepEqual(parsePageLocation('/auctions'), { page: 'auction', data: null });
+  assert.deepEqual(parseLegacyHash('#auction'), { page: 'auction', data: null });
+  assert.equal(buildPageUrl('auction-detail', { auctionId: 42 }), '/auctions/42');
+  assert.deepEqual(parsePageLocation('/auctions/42/'), { page: 'auction-detail', data: { auctionId: '42' } });
+  assert.equal(buildPageUrl('login', { auctionId: 42 }), '/login?auction=42');
+  assert.deepEqual(parsePageLocation('/login', '?auction=42'), { page: 'login', data: { auctionId: '42' } });
   assert.equal(buildPageUrl('article-detail', { articleId: 'nissan-terra-review' }), '/magazine/nissan-terra-review');
   assert.equal(buildPageUrl('video-detail', { videoId: 'import-guide' }), '/videos/import-guide');
+});
+
+test('vehicle alerts have a stable URL and login returns to their settings', () => {
+  assert.equal(buildPageUrl('listing-alerts'), '/alerts');
+  assert.deepEqual(parsePageLocation('/alerts'), { page: 'listing-alerts', data: null });
+  const login = buildPageUrl('login', { returnTo: 'listing-alerts' });
+  const url = new URL(login, 'http://localhost');
+  assert.deepEqual(parsePageLocation(url.pathname, url.search), { page: 'login', data: { returnTo: 'listing-alerts' } });
 });
 
 test('parses real URLs into page data on direct visits', () => {
@@ -75,4 +111,11 @@ test('all search filters and the current page survive a URL round trip', () => {
   assert.deepEqual(parsed.listingFilters, filters);
   assert.deepEqual(parsed.bodyTypes, ['سدان', 'کوپه']);
   assert.equal(parsed.search, 'Toyota Camry');
+});
+
+
+test('newsletter cancellation URL resolves in the Django SPA and preserves its token', () => {
+  const token = '0b8f52ee-1b85-4ac1-988a-8dded82cf941';
+  assert.equal(buildPageUrl('newsletter-unsubscribe', { token }), `/newsletter/unsubscribe?token=${token}`);
+  assert.deepEqual(parsePageLocation('/newsletter/unsubscribe', `?token=${token}`), { page: 'newsletter-unsubscribe', data: { token } });
 });

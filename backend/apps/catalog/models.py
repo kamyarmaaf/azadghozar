@@ -1,10 +1,10 @@
 from pathlib import Path
 from uuid import uuid4
 
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Upper
 
 
 class TimestampedModel(models.Model):
@@ -457,24 +457,20 @@ class VehicleListing(TimestampedModel):
                 name="listing_business_feed_idx",
             ),
             GinIndex(
-                fields=("brand_name",),
-                name="listing_brand_trgm_idx",
-                opclasses=("gin_trgm_ops",),
+                OpClass(Upper("brand_name"), name="gin_trgm_ops"),
+                name="listing_ubrand_trgm_idx",
             ),
             GinIndex(
-                fields=("model_name",),
-                name="listing_model_trgm_idx",
-                opclasses=("gin_trgm_ops",),
+                OpClass(Upper("model_name"), name="gin_trgm_ops"),
+                name="listing_umodel_trgm_idx",
             ),
             GinIndex(
-                fields=("trim_name",),
-                name="listing_trim_trgm_idx",
-                opclasses=("gin_trgm_ops",),
+                OpClass(Upper("trim_name"), name="gin_trgm_ops"),
+                name="listing_utrim_trgm_idx",
             ),
             GinIndex(
-                fields=("city",),
-                name="listing_city_trgm_idx",
-                opclasses=("gin_trgm_ops",),
+                OpClass(Upper("city"), name="gin_trgm_ops"),
+                name="listing_ucity_trgm_idx",
             ),
         ]
         constraints = [
@@ -526,6 +522,54 @@ class VehicleListingImage(models.Model):
 
     def __str__(self) -> str:
         return f"Listing {self.listing_id} image {self.sort_order}"
+
+
+class VehicleAuction(TimestampedModel):
+    listing = models.ForeignKey(VehicleListing, on_delete=models.PROTECT, related_name="auctions")
+    start_price = models.PositiveBigIntegerField()
+    min_increment = models.PositiveBigIntegerField()
+    deposit_amount = models.PositiveBigIntegerField(default=20_000_000, verbose_name="ودیعه به تومان")
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    published = models.BooleanField(default=False, db_index=True)
+    highest_bid = models.PositiveBigIntegerField(null=True, editable=False)
+    bid_count = models.PositiveIntegerField(default=0, editable=False)
+
+    class Meta:
+        indexes = [models.Index(fields=("published", "ends_at"), name="auction_published_end_idx")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(ends_at__gt=models.F("starts_at")), name="auction_valid_window"),
+            models.CheckConstraint(condition=models.Q(start_price__gt=0, min_increment__gt=0), name="auction_positive_terms"),
+        ]
+
+    def __str__(self):
+        return f"{self.listing} — #{self.pk}"
+
+
+class VehicleAuctionBid(models.Model):
+    auction = models.ForeignKey(VehicleAuction, on_delete=models.PROTECT, related_name="bids")
+    bidder = models.ForeignKey("accounts.User", on_delete=models.PROTECT)
+    amount = models.PositiveBigIntegerField()
+    request_id = models.UUIDField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("auction", "bidder", "request_id"), name="auction_bid_request_uniq")]
+
+
+class AuctionResult(TimestampedModel):
+    class Status(models.TextChoices):
+        NO_BIDS = "no_bids", "بدون پیشنهاد"
+        PENDING = "pending", "منتظر تأیید"
+        COMPLETED = "completed", "تکمیل شده"
+        CANCELLED = "cancelled", "لغو شده"
+
+    auction = models.OneToOneField(VehicleAuction, on_delete=models.PROTECT, related_name="result")
+    winning_bid = models.OneToOneField(VehicleAuctionBid, null=True, on_delete=models.PROTECT)
+    seller = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="auction_results")
+    status = models.CharField(max_length=12, choices=Status.choices)
+    buyer_confirmed_at = models.DateTimeField(null=True, blank=True)
+    seller_confirmed_at = models.DateTimeField(null=True, blank=True)
 
 
 class ListingFavorite(TimestampedModel):

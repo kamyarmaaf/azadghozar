@@ -33,9 +33,11 @@ from apps.content.serializers import (
     AboutPageSerializer,
     ContactMessageCreateSerializer,
     ContactPageSerializer,
+    SupportHandoffSerializer,
     SupportMessageSerializer,
 )
 from apps.content.support_ai import ai_support_enabled, generate_support_reply
+from apps.content.support_lifecycle import chat_state, close_conversation, create_conversation, message_page
 
 
 class AboutPageAPIView(APIView):
@@ -74,6 +76,11 @@ class SupportChatAPIView(APIView):
     throttle_classes = (ScopedRateThrottle,)
     throttle_scope = "support_chat"
 
+    def get_throttles(self):
+        if self.request.method == "GET":
+            self.throttle_scope = "support_chat_read"
+        return super().get_throttles()
+
     def _guest_id(self, request) -> UUID:
         raw_value = request.query_params.get("session_id") or request.data.get("session_id")
         if not raw_value:
@@ -88,17 +95,25 @@ class SupportChatAPIView(APIView):
             query = {"user": request.user}
         else:
             query = {"guest_id": self._guest_id(request)}
-        if create:
-            return SupportConversation.objects.get_or_create(**query)[0]
-        return SupportConversation.objects.filter(**query).first()
+        conversations = SupportConversation.objects.filter(**query)
+        requested = request.query_params.get('conversation_id') or request.data.get('conversation_id')
+        if requested:
+            try:
+                conversation = conversations.filter(public_id=UUID(str(requested))).first()
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise ValidationError({'conversation_id': 'شناسه گفتگو معتبر نیست.'}) from exc
+            if conversation is None:
+                raise NotFound('گفتگو پیدا نشد.')
+            return conversation
+        conversation = conversations.exclude(status='closed').first() or conversations.first()
+        return create_conversation(query) if create and conversation is None else conversation
 
     def get(self, request):
         conversation = self._conversation(request)
-        messages = conversation.messages.all() if conversation else SupportMessage.objects.none()
         return Response(
             {
-                "conversation_id": str(conversation.public_id) if conversation else None,
-                "messages": SupportMessageSerializer(messages, many=True).data,
+                **chat_state(conversation),
+                **message_page(conversation, request.query_params),
                 "ai_enabled": ai_support_enabled(),
             }
         )
@@ -108,28 +123,81 @@ class SupportChatAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             conversation = self._conversation(request, create=True)
-            history = list(conversation.messages.order_by("-created_at", "-id")[:10])
+            conversation = SupportConversation.objects.select_for_update().get(pk=conversation.pk)
+            history = list(conversation.messages.filter(is_handoff=False).order_by("-created_at", "-id")[:10])
             history.reverse()
             if conversation.status == SupportConversation.Status.CLOSED:
-                conversation.status = SupportConversation.Status.OPEN
+                return Response({'detail': 'این گفتگو بسته شده است؛ گفتگوی جدید شروع کنید.'}, status=409)
             conversation.save(update_fields=("status", "updated_at"))
             message = serializer.save(conversation=conversation, sender=SupportMessage.Sender.USER)
 
-        reply_text = generate_support_reply(question=message.text, history=history)
-        reply = SupportMessage.objects.create(
-            conversation=conversation,
-            sender=SupportMessage.Sender.AI,
-            text=reply_text,
-        )
+        reply = None
+        if conversation.status == SupportConversation.Status.OPEN:
+            reply_text = generate_support_reply(question=message.text, history=history)
+            with transaction.atomic():
+                conversation = SupportConversation.objects.select_for_update().get(pk=conversation.pk)
+                if conversation.status == SupportConversation.Status.OPEN:
+                    reply = SupportMessage.objects.create(conversation=conversation, sender=SupportMessage.Sender.AI, text=reply_text)
         return Response(
             {
                 **SupportMessageSerializer(message).data,
-                "reply": SupportMessageSerializer(reply).data,
-                "conversation_id": str(conversation.public_id),
+                "reply": SupportMessageSerializer(reply).data if reply else None,
+                **chat_state(conversation),
                 "ai_enabled": ai_support_enabled(),
             },
             status=201,
         )
+
+
+class SupportHandoffAPIView(SupportChatAPIView):
+    http_method_names = ["post", "options"]
+
+    def post(self, request):
+        serializer = SupportHandoffSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            conversation = self._conversation(request, create=True)
+            conversation = SupportConversation.objects.select_for_update().get(pk=conversation.pk)
+            if conversation.status == SupportConversation.Status.CLOSED:
+                return Response({'detail': 'این گفتگو بسته شده است؛ گفتگوی جدید شروع کنید.'}, status=409)
+            if conversation.status in (SupportConversation.Status.WAITING, SupportConversation.Status.ACTIVE):
+                return Response({"detail": "درخواست پشتیبانی شما قبلاً ثبت شده است."}, status=409)
+            conversation.status = SupportConversation.Status.WAITING
+            conversation.contact_name = data["name"]
+            conversation.contact_phone = data["phone"]
+            conversation.save(update_fields=("status", "contact_name", "contact_phone", "updated_at"))
+            message = SupportMessage.objects.create(
+                conversation=conversation,
+                sender=SupportMessage.Sender.USER,
+                text=data["text"],
+                is_handoff=True,
+            )
+        return Response({**SupportMessageSerializer(message).data, **chat_state(conversation)}, status=201)
+
+
+class SupportCloseAPIView(SupportChatAPIView):
+    http_method_names = ['post', 'options']
+
+    def post(self, request):
+        if not request.data.get('conversation_id'):
+            raise ValidationError({'conversation_id': 'شناسه گفتگو ارسال نشده است.'})
+        with transaction.atomic():
+            conversation = self._conversation(request)
+            conversation = SupportConversation.objects.select_for_update().get(pk=conversation.pk)
+            close_conversation(conversation, request.user)
+        return Response(chat_state(conversation))
+
+
+class SupportStartAPIView(SupportChatAPIView):
+    http_method_names = ['post', 'options']
+
+    def post(self, request):
+        identity = {'user': request.user} if request.user.is_authenticated else {'guest_id': self._guest_id(request)}
+        conversation = SupportConversation.objects.filter(**identity).exclude(status='closed').first()
+        if conversation is None:
+            conversation = create_conversation(identity)
+        return Response({**chat_state(conversation), **message_page(conversation, {}), 'ai_enabled': ai_support_enabled()})
 
 
 class EducationalVideoViewSet(

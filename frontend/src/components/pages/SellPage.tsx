@@ -925,21 +925,17 @@ function SellForm() {
                         <div key={image.id} className="relative group">
                           <div className="relative aspect-square rounded-lg overflow-hidden border">
                             <OptimizedImage src={listingImageFileUrl(image)} alt={`تصویر فعلی خودرو ${toPersianNumber(idx + 1)}`} fill sizes="(max-width: 640px) 33vw, 20vw" className="object-cover" />
+                            {idx === 0 && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
+                            <Badge variant="secondary" className="pointer-events-none absolute bottom-1 left-1 text-[9px] px-1 py-0">{formatFileSize(image.file_size)}</Badge>
                           </div>
                           <button
                             type="button"
                             onClick={() => removeExistingImage(image.id)}
                             aria-label="حذف تصویر فعلی"
-                            className="absolute -top-2 -left-2 w-5 h-5 bg-destructive rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                            className="absolute -top-2 -left-2 z-10 size-7 sm:size-5 bg-destructive rounded-full flex items-center justify-center"
                           >
                             <X className="size-3 text-white" />
                           </button>
-                          {idx === 0 && (
-                            <Badge className="absolute bottom-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>
-                          )}
-                          <Badge variant="secondary" className="absolute bottom-1 left-1 text-[9px] px-1 py-0">
-                            {formatFileSize(image.file_size)}
-                          </Badge>
                           <div className="mt-2 flex justify-center gap-1">
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === existingImages.length - 1 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>
@@ -954,21 +950,17 @@ function SellForm() {
                         <div key={image.id} className="relative group">
                           <div className="relative aspect-square rounded-lg overflow-hidden border">
                             <OptimizedImage src={image.previewUrl} alt={`تصویر خودرو ${toPersianNumber(idx + 1)}`} fill sizes="(max-width: 640px) 33vw, 20vw" className="object-cover" />
+                            {existingImages.length === 0 && idx === 0 && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
+                            <Badge variant="secondary" className="pointer-events-none absolute bottom-1 left-1 text-[9px] px-1 py-0">{formatFileSize(image.compressedBytes)}</Badge>
                           </div>
                           <button
                             type="button"
                             onClick={() => removeImage(idx)}
                             aria-label="حذف تصویر جدید"
-                            className="absolute -top-2 -left-2 w-5 h-5 bg-destructive rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                            className="absolute -top-2 -left-2 z-10 size-7 sm:size-5 bg-destructive rounded-full flex items-center justify-center"
                           >
                             <X className="size-3 text-white" />
                           </button>
-                          {existingImages.length === 0 && idx === 0 && (
-                            <Badge className="absolute bottom-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>
-                          )}
-                          <Badge variant="secondary" className="absolute bottom-1 left-1 text-[9px] px-1 py-0">
-                            {formatFileSize(image.compressedBytes)}
-                          </Badge>
                           <div className="mt-2 flex justify-center gap-1">
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === uploadedImages.length - 1 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>

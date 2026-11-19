@@ -1,7 +1,8 @@
 'use client';
+import { useDashboardSection } from '@/hooks/use-dashboard-section';
 import { vehicleSpecLabel } from '@/lib/listing-api';
-import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
-import { ViewingHistoryPanel } from '@/components/dashboard/ActivityPanels';
+import { NotificationList, useNotificationCount, ViewingHistoryPanel } from '@/components/dashboard/ActivityPanels';
+import { fetchListingConversations, type ListingConversation } from '@/lib/listing-messages-api';
 import { OrganizationCases } from '@/components/dashboard/OrganizationPanel';
 
 import { useEffect, useState } from 'react';
@@ -9,7 +10,7 @@ import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
 import { useComparison } from '@/stores/comparison';
 import { useFavorites } from '@/stores/favorites';
-import { cn, toPersianNumber, formatPrice, formatMileage } from '@/lib/utils';
+import { toPersianNumber, formatPrice, formatMileage } from '@/lib/utils';
 import {
   comparisonImageUrl,
   fetchComparisonListings,
@@ -19,21 +20,71 @@ import {
 import { toast } from '@/hooks/use-toast';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { TabsContent } from '@/components/ui/tabs';
+import { RoleDashboard } from '@/components/dashboard/RoleDashboard';
+import { MyAuctionsPanel } from '@/components/dashboard/MyAuctionsPanel';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Separator } from '@/components/ui/separator';
 import {
   Heart, GitCompare, History, FileText, MessageSquare,
-  Settings, Eye, MapPin, UserPlus, UserCog, Loader2
+  Settings, Eye, MapPin, UserPlus, UserCog, Loader2, LayoutDashboard, Gavel, Search, Bell, ChevronLeft
 } from 'lucide-react';
 import { ReferralTab } from '@/components/dashboard/ReferralTab';
 import { RoleChangeTab } from '@/components/dashboard/RoleChangeTab';
 import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
 import { OptimizedImage } from '@/components/ui/optimized-image';
-import { ComingSoonNotice } from '@/components/ui/coming-soon';
 import { MyServiceRequestsPanel } from '@/components/services/MyServiceRequestsPanel';
 import { ListingConversationsPanel } from '@/components/dashboard/ListingConversationsPanel';
 import { VisitRequestsPanel } from '@/components/vehicle/VisitRequestsPanel';
+
+const primaryTabs = ['dashboard', 'saved', 'auctions', 'messages', 'notifications', 'settings'];
+const mobileTabs = primaryTabs.filter(tab => tab !== 'messages');
+const overviewCard = 'min-w-0 gap-0 overflow-hidden rounded-2xl border-[#e6e0d8] py-0 shadow-sm';
+const overviewCardHeader = 'flex flex-col items-start gap-2 border-b border-[#e6e0d8] px-4 py-4 sm:px-5';
+
+function RecentBuyerMessages({ onOpen, onViewAll }: {
+  onOpen: (conversation: ListingConversation) => void;
+  onViewAll: () => void;
+}) {
+  const [items, setItems] = useState<ListingConversation[]>([]);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchListingConversations(1, controller.signal, 3).then(({ results }) => {
+      if (controller.signal.aborted) return;
+      setItems(results);
+      setStatus('ready');
+    }).catch(() => {
+      if (!controller.signal.aborted) setStatus('error');
+    });
+    return () => controller.abort();
+  }, [retry]);
+
+  return <Card className={overviewCard}>
+    <CardHeader className={overviewCardHeader}>
+      <CardTitle className="text-base">پیام‌های اخیر</CardTitle>
+      <Button variant="ghost" size="sm" className="shrink-0 text-xs" onClick={onViewAll}>مشاهده همه <ChevronLeft className="size-3.5" /></Button>
+    </CardHeader>
+    <CardContent className="divide-y p-0">
+      {status === 'loading' && <p className="p-4 text-sm text-muted-foreground" role="status">در حال دریافت پیام‌ها…</p>}
+      {status === 'error' && <div className="p-4"><p role="alert" className="text-sm">دریافت پیام‌ها انجام نشد.</p><Button variant="outline" size="sm" className="mt-2" onClick={() => {
+        setStatus('loading');
+        setRetry(value => value + 1);
+      }}>تلاش دوباره</Button></div>}
+      {status === 'ready' && !items.length && <p className="p-4 text-sm text-muted-foreground">هنوز گفت‌وگویی ندارید.</p>}
+      {items.map(item => <button key={item.id} type="button" onClick={() => onOpen(item)} className="flex w-full items-center gap-3 px-4 py-3 text-right hover:bg-muted/40 sm:px-5">
+        <Avatar className="size-10 shrink-0"><AvatarFallback className="bg-[#2c526d] text-white">{item.other_party_name.charAt(0) || 'آ'}</AvatarFallback></Avatar>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold">{item.other_party_name || item.listing_title}</span>
+          <span className="mt-1 block truncate text-xs text-muted-foreground">{item.last_message_text || item.listing_title}</span>
+        </span>
+        {item.unread_count > 0 && <span aria-label="پیام خوانده‌نشده" className="shrink-0 rounded-full bg-gold px-1.5 text-xs text-brand">{toPersianNumber(item.unread_count)}</span>}
+      </button>)}
+    </CardContent>
+  </Card>;
+}
 
 export function BuyerDashboardPage() {
   const navigateTo = useNavigation((s) => s.navigateTo);
@@ -46,16 +97,26 @@ export function BuyerDashboardPage() {
   const loadFavorites = useFavorites((state) => state.loadFavorites);
   const removeFavorite = useFavorites((state) => state.removeFavorite);
   const comparisonIds = useComparison((state) => state.selectedIds);
+  const [activeTab, setActiveTab] = useDashboardSection('buyer-dashboard');
+  const [initialConversation, setInitialConversation] = useState<ListingConversation>();
+  const unreadCount = useNotificationCount();
+  const unreadLabel = unreadCount === null ? '' : `${toPersianNumber(unreadCount)} خوانده‌نشده`;
+
+  function selectTab(tab: string) {
+    setInitialConversation(undefined);
+    setActiveTab(tab);
+  }
   const [comparisonListings, setComparisonListings] = useState<ComparisonListing[]>([]);
   const [comparisonLoading, setComparisonLoading] = useState(false);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && ['dashboard', 'saved'].includes(activeTab)) {
       void loadFavorites().catch(() => undefined);
     }
-  }, [isAuthenticated, loadFavorites]);
+  }, [isAuthenticated, loadFavorites, activeTab]);
 
   useEffect(() => {
+    if (activeTab !== 'compare') return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       if (comparisonIds.length === 0) {
@@ -64,7 +125,7 @@ export function BuyerDashboardPage() {
       }
       setComparisonLoading(true);
       fetchComparisonListings(comparisonIds, controller.signal)
-        .then(setComparisonListings)
+        .then((listings) => { if (!controller.signal.aborted) setComparisonListings(listings); })
         .catch(() => {
           if (!controller.signal.aborted) setComparisonListings([]);
         })
@@ -76,7 +137,7 @@ export function BuyerDashboardPage() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [comparisonIds]);
+  }, [activeTab, comparisonIds]);
 
   const handleRemoveFavorite = async (listingId: number) => {
     try {
@@ -91,83 +152,84 @@ export function BuyerDashboardPage() {
     }
   };
 
-  const stats = [
-    { label: 'آگهی ذخیره شده', value: toPersianNumber(favoriteListings.length), icon: Heart, color: 'text-rose-500 bg-rose-50' },
-    { label: 'مقایسه‌ها', value: toPersianNumber(comparisonIds.length), icon: GitCompare, color: 'text-gold-dark bg-gold/10' },
-  ];
-
   const tabs = [
-    { value: 'saved', label: 'آگهی‌های ذخیره شده', icon: Heart },
+    { value: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
+    { value: 'auctions', label: 'مزایده‌های من', icon: Gavel },
+    { value: 'saved', label: 'خودروهای مورد علاقه', icon: Heart },
     { value: 'compare', label: 'لیست مقایسه', icon: GitCompare },
     { value: 'history', label: 'تاریخچه', icon: History },
     { value: 'reports', label: 'گزارش و شکایت', icon: FileText },
     { value: 'requests', label: 'درخواست‌های من', icon: FileText },
     { value: 'messages', label: 'پیام‌ها', icon: MessageSquare },
+    { value: 'notifications', label: 'اعلان‌ها', icon: Bell },
     { value: 'referral', label: 'دعوت از دوستان', icon: UserPlus },
     { value: 'role-change', label: 'تغییر نقش', icon: UserCog },
-    { value: 'settings', label: 'تنظیمات', icon: Settings },
+    { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
   ];
 
   return (
-    <div className="py-8 px-4">
-      <div className="max-w-7xl mx-auto">
-        {/* Top Bar */}
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-4">
-            <Avatar className="size-11">
-              {currentUser?.profilePhoto && <AvatarImage src={currentUser.profilePhoto} alt="عکس پروفایل" className="object-cover" />}
-              <AvatarFallback className="bg-brand text-white text-sm font-bold">{currentUser?.avatar || 'ک'}</AvatarFallback>
-            </Avatar>
+    <RoleDashboard title="پنل خریدار" sections={tabs} value={activeTab} onChange={selectTab} mobileNavigationIds={mobileTabs} primarySectionIds={primaryTabs} intro={null}>
+      <TabsContent value="dashboard" className="space-y-6">
+        <Card className={overviewCard}>
+          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
             <div>
-              <h1 className="text-xl font-bold">پنل کاربری خریدار</h1>
-              <p className="text-sm text-muted-foreground">{currentUser?.name || 'کاربر آزادگذر'}، خوش آمدید</p>
+              <p className="text-sm text-muted-foreground">سلام {currentUser?.name || 'کاربر آزادگذر'}، خوش آمدید</p>
+              <h2 className="mt-1 text-xl font-bold sm:text-2xl">انتخاب خودروی بعدی‌تان را ساده‌تر کنید</h2>
             </div>
+            <Button className="shrink-0 self-start bg-[#183b56] text-white hover:bg-[#2c526d] sm:self-auto" onClick={() => navigateTo('buy')}><Search className="size-4" />جستجوی خودرو</Button>
+          </CardContent>
+        </Card>
+
+        <section aria-labelledby="buyer-quick-access">
+          <h2 id="buyer-quick-access" className="mb-3 text-sm font-semibold">دسترسی سریع</h2>
+          <div className="grid grid-cols-2 gap-3">
+            {([
+              { tab: 'saved', label: 'علاقه‌مندی‌ها', Icon: Heart },
+              { tab: 'notifications', label: 'اعلان‌ها', Icon: Bell },
+            ]).map(({ tab, label, Icon }) => (
+              <button key={tab} type="button" onClick={() => selectTab(tab)} className="group flex min-h-20 items-center gap-3 rounded-2xl border border-[#e6e0d8] bg-[#f6f3ee] p-3 text-right shadow-sm transition-colors hover:border-[#c8a06a] sm:p-4">
+                <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-[#183b56]/5 text-[#183b56] group-hover:bg-[#183b56] group-hover:text-white"><Icon className="size-5" aria-hidden="true" /></span>
+                <span className="text-sm font-semibold">{label}</span>
+                {tab === 'notifications' && !!unreadCount && <span aria-label={unreadLabel} className="rounded-full bg-[#183b56] px-2 text-xs text-white">{toPersianNumber(unreadCount)}</span>}
+              </button>
+            ))}
           </div>
-          <NotificationPanel />
+        </section>
+
+        <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+          <Card className={overviewCard}>
+            <CardHeader className={overviewCardHeader}>
+              <CardTitle className="text-base">آخرین علاقه‌مندی‌ها</CardTitle>
+              <Button variant="ghost" size="sm" className="text-xs" onClick={() => selectTab('saved')}>مشاهده همه <ChevronLeft className="size-3.5" /></Button>
+            </CardHeader>
+            <CardContent className="divide-y divide-[#e6e0d8] p-0">
+              {favoritesLoading ? <p role="status" className="p-4 text-sm text-muted-foreground">در حال دریافت…</p>
+                : !favoritesLoaded ? <div className="p-4"><Button variant="outline" size="sm" onClick={() => void loadFavorites().catch(() => undefined)}>تلاش دوباره برای دریافت علاقه‌مندی‌ها</Button></div>
+                : favoriteListings.length === 0 ? <p className="p-4 text-sm text-muted-foreground">هنوز آگهی‌ای به علاقه‌مندی‌ها اضافه نکرده‌اید.</p>
+                : favoriteListings.slice(0, 3).map(listing => (
+                  <button key={listing.id} type="button" className="flex w-full items-center gap-3 px-4 py-3 text-right transition-colors hover:bg-muted/40 sm:px-5"
+                    onClick={() => navigateTo('vehicle-details', { vehicleId: listing.id })}>
+                    <OptimizedImage src={listingImageUrl(listing)} alt="" width={96} height={64} sizes="64px" className="h-12 w-16 shrink-0 rounded-lg object-contain p-1" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{listing.brand_name} {listing.model_name}</span>
+                      <span className="mt-1 block text-xs text-muted-foreground">{toPersianNumber(listing.production_year)} · {formatMileage(listing.mileage)}</span>
+                    </span>
+                    <span className="hidden shrink-0 text-xs font-semibold text-[#183b56] sm:block">{listing.price === null ? 'تماس بگیرید' : formatPrice(listing.price)}</span>
+                  </button>
+                ))}
+            </CardContent>
+          </Card>
+          <RecentBuyerMessages key={currentUser?.id} onViewAll={() => selectTab('messages')} onOpen={(conversation) => {
+            setInitialConversation(conversation);
+            setActiveTab('messages');
+          }} />
         </div>
+      </TabsContent>
 
-        {/* Stats Row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          {stats.map((stat) => {
-            const Icon = stat.icon;
-            return (
-              <Card key={stat.label} className="hover-lift shadow-card">
-                <CardContent className="p-4 flex items-center gap-4">
-                  <div className={cn('w-12 h-12 rounded-xl flex items-center justify-center shrink-0', stat.color)}>
-                    <Icon className="size-6" />
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-sm text-muted-foreground">{stat.label}</p>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-
-        {/* Tabs */}
-        <Tabs dir="rtl" defaultValue="saved">
-          <div className="w-full overflow-x-auto scrollbar-hide">
-            <TabsList className="flex w-max min-w-full justify-start md:min-w-0">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                return (
-                  <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5 whitespace-nowrap">
-                    <Icon className="size-4" />
-                    <span className="hidden sm:inline">{tab.label}</span>
-                    <span className="sm:hidden">{tab.label.replace(/آگهی‌های /, '').replace(/لیست /, '').replace(/تاریخچه /, '').replace(/درخواست‌های /, '').replace(/پیام‌ها/, 'پیام‌ها').replace(/تنظیمات/, 'تنظیمات')}</span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </div>
-
-          {/* Saved Listings Tab */}
-          <TabsContent value="saved" className="mt-6">
+          <TabsContent value="saved">
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">آگهی‌های ذخیره شده</CardTitle>
+                <CardTitle className="text-lg">خودروهای مورد علاقه</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-0 p-0">
                 {favoritesLoading && !favoritesLoaded ? (
@@ -290,8 +352,18 @@ export function BuyerDashboardPage() {
           </TabsContent>
 
           {/* Messages Tab */}
-          <TabsContent value="messages" className="mt-6">
-            <ListingConversationsPanel />
+          <TabsContent value="messages">
+            <Card className={overviewCard}>
+              <CardHeader className={overviewCardHeader}><CardTitle className="text-lg">پیام‌ها</CardTitle></CardHeader>
+              <CardContent className="p-4 sm:p-5"><ListingConversationsPanel initialConversation={initialConversation} /></CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="notifications">
+            <Card className={overviewCard}>
+              <CardHeader className={overviewCardHeader}><CardTitle className="text-lg">اعلان‌ها</CardTitle>{unreadLabel && <p className="text-sm text-muted-foreground">{unreadLabel}</p>}</CardHeader>
+              <CardContent className="p-4 sm:p-5"><NotificationList /></CardContent>
+            </Card>
           </TabsContent>
 
           {/* Referral Tab */}
@@ -305,18 +377,17 @@ export function BuyerDashboardPage() {
           </TabsContent>
 
           {/* Settings Tab */}
-          <TabsContent value="settings" className="mt-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-lg">اطلاعات شخصی</CardTitle>
+          <TabsContent value="auctions"><MyAuctionsPanel side="buying" /></TabsContent>
+          <TabsContent value="settings">
+            <Card className={overviewCard}>
+              <CardHeader className={overviewCardHeader}>
+                <CardTitle className="text-lg">پروفایل و تنظیمات</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="p-4 sm:p-5">
                 <ProfileSettingsForm />
               </CardContent>
             </Card>
           </TabsContent>
-        </Tabs>
-      </div>
-    </div>
+    </RoleDashboard>
   );
 }

@@ -7,9 +7,14 @@ import {
   ChevronRightIcon,
 } from "lucide-react"
 import { DayButton, DayPicker, getDefaultClassNames } from "react-day-picker"
+import { DayPicker as PersianDayPicker, faIR } from "react-day-picker/persian"
 
 import { cn } from "@/lib/utils"
 import { Button, buttonVariants } from "@/components/ui/button"
+
+function PersianCalendar({ locale, ...props }: React.ComponentProps<typeof DayPicker>) {
+  return <PersianDayPicker {...props} locale={{ ...faIR, ...locale }} />
+}
 
 function Calendar({
   className,
@@ -19,14 +24,17 @@ function Calendar({
   buttonVariant = "ghost",
   formatters,
   components,
+  calendarSystem = "gregorian",
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
+  calendarSystem?: "gregorian" | "persian"
 }) {
   const defaultClassNames = getDefaultClassNames()
+  const Picker = calendarSystem === "persian" ? PersianCalendar : DayPicker
 
   return (
-    <DayPicker
+    <Picker
       showOutsideDays={showOutsideDays}
       className={cn(
         "bg-background group/calendar p-3 [--cell-size:--spacing(8)] [[data-slot=card-content]_&]:bg-transparent [[data-slot=popover-content]_&]:bg-transparent",

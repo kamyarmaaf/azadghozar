@@ -1,0 +1,195 @@
+/* Cinematic home hero ------------------------------------------------ */
+.hero-slider {
+  background:
+    radial-gradient(ellipse at 13% 63%, rgba(200, 170, 126, 0.26), transparent 46%),
+    radial-gradient(ellipse at 78% 25%, rgba(255, 255, 255, 0.8), transparent 42%),
+    linear-gradient(112deg, #eee6da 0%, #f8f5ef 48%, #e7edf2 100%);
+}
+
+.hero-3d-canvas,
+.hero-3d-canvas canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.hero-3d-canvas {
+  pointer-events: auto;
+}
+
+.hero-3d-canvas canvas {
+  display: block;
+  touch-action: pan-y;
+  outline: none;
+  cursor: grab;
+}
+
+.hero-3d-canvas canvas:active {
+  cursor: grabbing;
+}
+
+.hero-slider[data-paused="true"] .hero-progress-fill {
+  animation-play-state: paused;
+}
+
+.hero-content-enter {
+  animation: hero-content-enter 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-slide-number {
+  position: absolute;
+  inset-inline-start: 5%;
+  top: -8%;
+  z-index: 0;
+  color: rgba(24, 59, 86, 0.045);
+  font-size: clamp(9rem, 21vw, 18rem);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.08em;
+  user-select: none;
+  animation: hero-number-enter 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-contact-shadow {
+  position: absolute;
+  inset-inline: 13%;
+  bottom: 10%;
+  height: 7%;
+  border-radius: 999px;
+  background: rgba(31, 41, 51, 0.2);
+  filter: blur(18px);
+  opacity: 0.5;
+  transform: scaleX(0.82);
+}
+
+.hero-float-card {
+  position: absolute;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 10.75rem;
+  border: 1px solid rgba(24, 59, 86, 0.08);
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.9);
+  padding: 0.55rem 0.65rem;
+  box-shadow: 0 12px 34px rgba(38, 49, 59, 0.09);
+  animation: hero-float-card-enter 800ms 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  pointer-events: none;
+}
+
+.hero-float-card strong,
+.hero-float-card small {
+  display: block;
+  white-space: nowrap;
+}
+
+.hero-float-card strong {
+  color: #183b56;
+  font-size: 0.6875rem;
+}
+
+.hero-float-card small {
+  margin-top: 0.125rem;
+  color: #686f73;
+  font-size: 0.5625rem;
+}
+
+.hero-float-card--smart {
+  left: 5%;
+  top: 15%;
+}
+
+.hero-float-card--auction {
+  bottom: 11%;
+  right: 4%;
+}
+
+.hero-float-card--dealers {
+  left: 7%;
+  top: 16%;
+}
+
+.hero-progress-fill {
+  transform: scaleX(0);
+  animation: hero-progress 3s linear forwards;
+  will-change: transform;
+}
+
+@keyframes hero-progress {
+  to { transform: scaleX(1); }
+}
+
+@keyframes hero-content-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes hero-number-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-5%, 0, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes hero-float-card-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (max-width: 63.999rem) {
+  .hero-slide-number {
+    inset-inline-start: auto;
+    inset-inline-end: -1%;
+    top: -2%;
+    font-size: clamp(7rem, 38vw, 11rem);
+  }
+
+  .hero-contact-shadow {
+    inset-inline: 10%;
+    bottom: 7%;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .hero-float-card {
+    bottom: 2%;
+    left: auto;
+    right: 1%;
+    top: auto;
+    min-width: 9.75rem;
+    padding: 0.45rem 0.55rem;
+  }
+
+  .hero-float-card--auction {
+    bottom: 2%;
+    right: 1%;
+  }
+
+}
+
+
+/* Scope the delivered container to this hero. Its background spans the page. */
+.hero-slider .site-container { width: 100%; max-width: 84rem; margin-inline: auto; padding-inline: 1rem; }
+.hero-slider .site-container > * { min-width: 0; }
+@media (min-width: 40rem) { .hero-slider .site-container { padding-inline: 1.5rem; } }
+@media (min-width: 48rem) { .hero-slider .site-container { padding-inline: 2rem; } }
+@media (min-width: 80rem) { .hero-slider .site-container { padding-inline: 2.5rem; } }
+@media (prefers-reduced-motion: reduce) {
+  .hero-content-enter,.hero-slide-number,.hero-float-card { animation: none; }
+}

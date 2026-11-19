@@ -20,7 +20,8 @@ from apps.catalog.serializers import VehicleListingSummarySerializer
 from apps.businesses.models import BusinessProfile
 from apps.service_requests.providers import capabilities
 from .models import ListingActivity, Notification, NotificationBroadcast, NewsletterSubscriber, SiteSettings, HomepageBanner, OrganizationCase
-from .serializers import ArticleEditor, VideoEditor, FAQEditor, BannerEditor, SettingsSerializer, NotificationSerializer, CaseSerializer, CaseReviewSerializer, PermitSerializer, BroadcastCreateSerializer, BroadcastSerializer
+from .serializers import ArticleEditor, VideoEditor, FAQEditor, BannerEditor, SettingsSerializer, NotificationSerializer, CaseSerializer, CaseReviewSerializer, CaseReviewerListSerializer, PermitSerializer, BroadcastCreateSerializer, BroadcastSerializer
+from .serializers import NotificationDetailSerializer
 
 
 class Pages(PageNumberPagination):
@@ -64,6 +65,9 @@ class FAQViewSet(EditorViewSet):
 class BannerViewSet(EditorViewSet):
     serializer_class = BannerEditor
 
+    def get_queryset(self):
+        return HomepageBanner.objects.all()
+
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
@@ -71,7 +75,7 @@ def public_configuration(request):
     settings = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
     return Response({
         "settings": SettingsSerializer(settings).data,
-        "banners": BannerEditor(HomepageBanner.objects.filter(is_published=True)[:12], many=True, context={"request": request}).data,
+        "banners": BannerEditor(HomepageBanner.objects.filter(is_published=True).exclude(image="", video="")[:12], many=True, context={"request": request}).data,
         "stats": {
             "active_listings": VehicleListing.objects.filter(status="active").count(),
             "verified_businesses": BusinessProfile.objects.filter(verification_status="verified").count(),
@@ -157,14 +161,24 @@ class HistoryViewSet(mixins.ListModelMixin, GenericViewSet):
         return Response(status=204)
 
 
-class NotificationsViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, GenericViewSet):
+class NotificationsViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin, GenericViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = Pages
     serializer_class = NotificationSerializer
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_queryset(self):
-        return Notification.objects.filter(user=self.request.user)
+        queryset = Notification.objects.filter(user=self.request.user).select_related('listing_publication__listing')
+        if self.action == "retrieve":
+            queryset = queryset.select_related(
+                "service_event__service_request__requester",
+                "service_event__service_request__assigned_expert",
+                "service_event__service_request__listing",
+            )
+        return queryset
+
+    def get_serializer_class(self):
+        return NotificationDetailSerializer if self.action == "retrieve" else NotificationSerializer
 
     @action(detail=False, methods=["get"], url_path="unread-count")
     def unread_count(self, request):
@@ -203,11 +217,11 @@ class CaseViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericViewSet
 class OrganizationViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, GenericViewSet):
     permission_classes = [IsOrganization]
     pagination_class = Pages
-    queryset = OrganizationCase.objects.all()
+    queryset = OrganizationCase.objects.select_related("requester")
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_serializer_class(self):
-        return CaseReviewSerializer if self.action == "partial_update" else CaseSerializer
+        return CaseReviewSerializer if self.action == "partial_update" else CaseReviewerListSerializer
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
@@ -222,7 +236,10 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, Generi
         previous = (serializer.instance.status, serializer.instance.response)
         item = serializer.save(reviewed_by=self.request.user)
         if previous != (item.status, item.response):
-            Notification.objects.create(user=item.requester, title=f"پرونده {item.subject}: {item.get_status_display()}"[:250])
+            Notification.objects.create(
+                user=item.requester, title=f"پرونده {item.subject}: {item.get_status_display()}"[:250],
+                body=item.response,
+            )
 
     @action(detail=False, methods=["get"])
     def summary(self, request):

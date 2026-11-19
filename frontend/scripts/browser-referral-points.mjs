@@ -13,7 +13,7 @@ async function newPage(role,width){
  await page.route('**/api/v1/**',async route=>{const url=new URL(route.request().url());const path=url.pathname;let data={count:0,results:[],next:null,previous:null,unread_count:0};
  if(path.endsWith('/operations/public/'))data={...cfg,settings};
  else if(path.endsWith('/auth/me/'))data=user;
- else if(path.endsWith('/auth/referrals/points/')){const second=url.searchParams.has('cursor');data={balance:9,referral_count:2,inviter_points:settings.referral_inviter_points,invitee_points:settings.referral_invitee_points,redemption_enabled:false,next:second?null:url.origin+path+'?cursor=second',previous:second?url.origin+path:null,results:(second?[13]:[11,12]).map(id=>({id,points:3,reason:id===12?'invitee':'inviter',reason_label:id===12?'ثبت‌نام با کد دعوت':'دعوت موفق',created_at:'2026-10-19T10:00:00Z'}))};}
+ else if(path.endsWith('/auth/referrals/points/')){const second=url.searchParams.has('cursor');data={referral_code:user.referral_code,balance:9,referral_count:2,inviter_points:settings.referral_inviter_points,invitee_points:settings.referral_invitee_points,redemption_enabled:false,next:second?null:url.origin+path+'?cursor=second',previous:second?url.origin+path:null,results:(second?[13]:[11,12]).map(id=>({id,points:3,reason:id===12?'invitee':'inviter',reason_label:id===12?'ثبت‌نام با کد دعوت':'دعوت موفق',created_at:'2026-10-19T10:00:00Z'}))};}
  else if(path.endsWith('/operations/settings/')){if(route.request().method()==='PATCH'){Object.assign(settings,route.request().postDataJSON());patches++;}data=settings;}
  else if(path.endsWith('/auth/role-changes/pending/'))data={requests:[],next:null};
  await route.fulfill({json:data});});return page;
