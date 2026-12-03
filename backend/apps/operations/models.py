@@ -3,16 +3,17 @@ import uuid
 from django.conf import settings
 from django.db import models
 from django.core.validators import MaxValueValidator
+from django.utils import timezone
 
 
 class ListingActivity(models.Model):
-    listing = models.ForeignKey("catalog.VehicleListing", on_delete=models.CASCADE)
+    listing = models.ForeignKey("catalog.VehicleListing", null=True, on_delete=models.SET_NULL)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     kind = models.CharField(max_length=12, choices=(("view", "بازدید"), ("contact", "کلیک تماس")))
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        indexes = [models.Index(fields=["listing", "created_at"]), models.Index(fields=["user", "-created_at"])]
+        indexes = [models.Index(fields=["listing", "created_at"]), models.Index(fields=["user", "-created_at"]), models.Index(fields=['created_at', 'kind'], name='activity_time_kind_idx')]
 
 
 class NotificationBroadcast(models.Model):
@@ -108,10 +109,14 @@ class SiteSettings(models.Model):
     profile_completion_points = models.PositiveIntegerField(default=5, validators=[MaxValueValidator(1000)])
     auction_purchase_points = models.PositiveIntegerField(default=20, validators=[MaxValueValidator(1000)])
     auction_sale_points = models.PositiveIntegerField(default=15, validators=[MaxValueValidator(1000)])
+    point_boost_cost = models.PositiveIntegerField(default=0, validators=[MaxValueValidator(1000000)])
+    point_listing_credit_cost = models.PositiveIntegerField(default=0, validators=[MaxValueValidator(1000000)])
     updated_at = models.DateTimeField(auto_now=True)
 
 
 class HomepageBanner(models.Model):
+    is_archived = models.BooleanField(default=False, verbose_name="بایگانی شده")
+    published_at = models.DateTimeField(default=timezone.now, null=True, blank=True, verbose_name="زمان انتشار")
     title = models.CharField(max_length=150)
     image_alt = models.CharField(max_length=250, blank=True, verbose_name='متن جایگزین تصویر')
     image = models.ImageField(upload_to="content/banners/", blank=True)
@@ -256,3 +261,5 @@ class AuctionDeposit(models.Model):
             models.UniqueConstraint(fields=("wallet", "auction"), name="wallet_auction_deposit_uniq"),
             models.CheckConstraint(condition=models.Q(amount__gt=0), name="wallet_deposit_positive_amount"),
         ]
+
+from .report_models import AdminAuditEvent  # noqa: E402,F401

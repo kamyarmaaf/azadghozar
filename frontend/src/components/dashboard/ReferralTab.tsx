@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/stores/auth';
 import { toPersianNumber } from '@/lib/utils';
@@ -8,8 +9,13 @@ import { fetchReferralPointsPage, type ReferralPointsPage } from '@/lib/account-
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Copy, Check, Share2, Users, Star, Loader2 } from 'lucide-react';
+import { PointRewardsPanel } from '@/components/dashboard/PointRewardsPanel';
 
 export function ReferralTab() {
+  const user = useAuth(state => state.currentUser);
+  return user ? <ReferralContents key={user.id} /> : null;
+}
+function ReferralContents() {
   const currentUser = useAuth(state => state.currentUser);
   const [data, setData] = useState<ReferralPointsPage | null>(null);
   const [dataUserId, setDataUserId] = useState<number | null>(null);
@@ -20,10 +26,16 @@ export function ReferralTab() {
   const [copied, setCopied] = useState('');
   const [retry, setRetry] = useState(0);
   const userId = currentUser?.id;
+  if (useInputsChanged([userId, cursor, retry])) {
+      if (!(!userId)) {
+          setLoading(true);
+          setError('');
+      }
+  }
   useEffect(() => {
     if (!userId) return;
     const controller = new AbortController();
-    setLoading(true); setError('');
+
     fetchReferralPointsPage(cursor, controller.signal).then(result => {
       if (!controller.signal.aborted) { setData(result); setDataUserId(userId); }
     }).catch(failure => {
@@ -83,9 +95,10 @@ export function ReferralTab() {
           ))}
         </dl>
         <p className="text-muted-foreground">امتیاز هر فعالیت به‌صورت خودکار و یک‌بار ثبت می‌شود.</p>
-        <p className="text-muted-foreground">امتیازها فعلاً فقط ثبت و نمایش داده می‌شوند؛ مصرف، تبدیل به وجه و برداشت فعال نیست.</p>
+        <p className="text-muted-foreground">امتیازها را می‌توانید برای مزایای فعال‌شده توسط مدیر استفاده کنید. امتیاز، وجه نقد یا اعتبار قابل‌برداشت نیست.</p>
         {(currentUser.referralCredit > 0 || currentUser.referralEarnings > 0) && <p className="text-muted-foreground">اعتبارهای قبلی حذف نشده‌اند؛ این بخش فقط امتیازهای جدید را نمایش می‌دهد.</p>}
       </CardContent></Card>
+      <PointRewardsPanel onRedeemed={() => { setCursor(null); setRetry(value => value + 1); }} />
       <Card><CardHeader><CardTitle className="text-base">تاریخچه امتیازها</CardTitle></CardHeader><CardContent>
         {!data.results.length && !loading && <p className="py-4 text-sm text-muted-foreground">هنوز امتیازی ثبت نشده است.</p>}
         <ul className="divide-y">{data.results.map(entry => <li key={entry.id} className="flex flex-wrap justify-between items-center gap-3 py-4"><div><p className="text-sm font-medium">{entry.reason_label}</p><time dateTime={entry.created_at} className="text-xs text-muted-foreground">{new Intl.DateTimeFormat('fa-IR').format(new Date(entry.created_at))}</time></div><span className="rounded-full bg-muted px-3 py-1 text-sm">{toPersianNumber(entry.points)} امتیاز</span></li>)}</ul>

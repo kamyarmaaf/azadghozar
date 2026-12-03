@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useRef, useState } from 'react';
 import { BellRing, Plus, Pencil, Pause, Play, Trash2, Loader2, Search } from 'lucide-react';
 import { useAuth } from '@/stores/auth';
@@ -47,8 +48,12 @@ function AlertsContent() {
   const alive = useRef(true);
   const valid = () => alive.current && getAuthSessionVersion() === session;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  if (useInputsChanged([page, revision])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError('');
+    const controller = new AbortController();
     operations<Page<Alert>>(`listing-alerts/?page=${page}`, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) { setItems(data.results); setNext(Boolean(data.next)); setCount(data.count); }
     }).catch(reason => {
@@ -58,9 +63,14 @@ function AlertsContent() {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [page, revision]);
+  if (useInputsChanged([editing])) {
+      if (!(!editing)) {
+          setBrandsError(false);
+      }
+  }
   useEffect(() => {
     if (!editing) return;
-    const controller = new AbortController(); setBrandsError(false);
+    const controller = new AbortController();
     fetchAllCatalogBrands('', controller.signal).then(data => { if (!controller.signal.aborted) setBrands(data); })
       .catch(() => { if (!controller.signal.aborted) setBrandsError(true); });
     return () => controller.abort();

@@ -8,6 +8,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.services.otp import normalize_phone_number
+from apps.catalog.access import can_manage_listing
 from apps.catalog.models import VehicleListing
 from apps.service_requests.models import (
     ListingVisitRequest,
@@ -15,6 +16,7 @@ from apps.service_requests.models import (
     ServiceRequestEvent,
 )
 from apps.service_requests.services import update_service_request
+from .models import ServiceReportAttachment
 
 
 class ServiceRequestCreateSerializer(serializers.ModelSerializer):
@@ -84,14 +86,39 @@ class ServiceRequestTrackingSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(source="public_id")
     service_type_label = serializers.CharField(source="get_service_type_display")
     status_label = serializers.CharField(source="get_status_display")
+    report_available = serializers.BooleanField(source='has_final_report', read_only=True)
+    guest_report_allowed = serializers.SerializerMethodField()
+
+    def get_guest_report_allowed(self, obj):
+        return obj.requester_id is None
 
     class Meta:
         model = ServiceRequest
-        fields = ("id", "service_type_label", "status", "status_label", "scheduled_for", "admin_note", "created_at", "updated_at")
+        fields = ("id", "service_type_label", "status", "status_label", "scheduled_for", "admin_note", "created_at", "updated_at", "report_available", "guest_report_allowed")
+        read_only_fields = fields
+
+
+class ReportAttachmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceReportAttachment
+        fields = ('id', 'original_name', 'content_type', 'size', 'created_at')
+        read_only_fields = fields
+
+
+class GuestServiceReportSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(source='public_id')
+    service_type_label = serializers.CharField(source='get_service_type_display')
+    assigned_expert_name = serializers.CharField(source='assigned_expert.display_name', default='')
+    report_attachments = ReportAttachmentSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = ServiceRequest
+        fields = ('id', 'service_type_label', 'vehicle_type', 'assigned_expert_name', 'expert_note', 'admin_note', 'completed_at', 'created_at', 'report_attachments')
         read_only_fields = fields
 
 
 class ServiceRequestSerializer(serializers.ModelSerializer):
+    report_attachments = ReportAttachmentSerializer(many=True, read_only=True)
     id = serializers.UUIDField(source="public_id", read_only=True)
     service_type_label = serializers.CharField(
         source="get_service_type_display",
@@ -131,6 +158,7 @@ class ServiceRequestSerializer(serializers.ModelSerializer):
             "scheduled_for",
             "admin_note",
             "expert_note",
+            "report_attachments",
             "completed_at",
             "created_at",
             "updated_at",
@@ -182,6 +210,7 @@ class AdminServiceRequestUpdateSerializer(serializers.ModelSerializer):
 
 
 class ExpertServiceRequestUpdateSerializer(serializers.ModelSerializer):
+    files = serializers.ListField(child=serializers.FileField(), max_length=5, required=False, write_only=True)
     status = serializers.ChoiceField(
         choices=(
             ServiceRequest.Status.IN_PROGRESS,
@@ -196,9 +225,15 @@ class ExpertServiceRequestUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ServiceRequest
-        fields = ("status", "expert_note")
+        fields = ("status", "expert_note", "files")
 
     def validate(self, attrs):
+        if attrs.get('files'):
+            if attrs.get('status') != ServiceRequest.Status.COMPLETED:
+                raise serializers.ValidationError({'files': 'پیوست همراه گزارش نهایی ثبت می‌شود.'})
+            from apps.smartvehicles.serializers import DocumentSerializer
+            for file in attrs['files']:
+                DocumentSerializer().validate_file(file)
         if attrs.get("status") == ServiceRequest.Status.COMPLETED:
             note = attrs.get("expert_note", self.instance.expert_note).strip()
             if not note:
@@ -210,11 +245,26 @@ class ExpertServiceRequestUpdateSerializer(serializers.ModelSerializer):
         instance: ServiceRequest,
         validated_data: dict,
     ) -> ServiceRequest:
-        return update_service_request(
-            request_id=instance.pk,
-            changes=validated_data,
-            actor=self.context["request"].user,
-        )
+        files = validated_data.pop('files', [])
+        stored = []
+        try:
+            with transaction.atomic():
+                locked = ServiceRequest.objects.select_for_update().get(pk=instance.pk)
+                if files and (locked.status != ServiceRequest.Status.IN_PROGRESS or locked.report_attachments.exists()):
+                    raise serializers.ValidationError({'files': 'گزارش نهایی قبلاً ثبت شده یا مأموریت در حال انجام نیست.'})
+                updated = update_service_request(request_id=instance.pk, changes=validated_data, actor=self.context['request'].user)
+                for file in files:
+                    attachment = ServiceReportAttachment(service_request=updated,
+                        original_name=re.sub(r'[\x00-\x1f\x7f]', '', file.name.replace('\\', '/').split('/')[-1])[:180] or 'report',
+                        content_type=file.verified_content_type, size=file.size)
+                    attachment.file.save(file.name, file, save=False)
+                    stored.append(attachment.file)
+                    attachment.save()
+                return updated
+        except Exception:
+            for file in stored:
+                file.delete(save=False)
+            raise
 
 
 class ExpertOptionSerializer(serializers.ModelSerializer):
@@ -269,20 +319,7 @@ class ListingVisitRequestCreateSerializer(serializers.ModelSerializer):
     def validate(self, attrs: dict) -> dict:
         listing = attrs["listing"]
         request = self.context["request"]
-        if request.user.is_authenticated and (
-            listing.owner_id == request.user.id
-            or (
-                listing.business_id
-                and (
-                    listing.business.owner_id == request.user.id
-                    or listing.business.memberships.filter(
-                        user=request.user,
-                        status="active",
-                        can_manage_listings=True,
-                    ).exists()
-                )
-            )
-        ):
+        if can_manage_listing(request.user, listing, allow_staff=False):
             raise serializers.ValidationError("برای آگهی خودتان نمی‌توانید درخواست بازدید ثبت کنید.")
         if ListingVisitRequest.objects.filter(
             listing=listing,

@@ -19,7 +19,27 @@ from apps.businesses.views import (
 
 app_name = "businesses"
 
+from .gallery_plan import gallery_plan, boost
+
+from .agency_plan import pin_listing, agency_insights
+from .auctions import business_auctions
+from . import reviews
+from .admin_plans import admin_plans, admin_plan_detail
+
 urlpatterns = [
+    path('admin/plans/', admin_plans, name='admin-plans'),
+    path('admin/plans/<int:pk>/', admin_plan_detail, name='admin-plan-detail'),
+    path('me/reviews/', reviews.business_reviews),
+    path('me/reviews/<int:pk>/reply/', reviews.business_reply),
+    path('admin/reviews/', reviews.admin_reviews),
+    path('admin/reviews/<int:pk>/', reviews.moderate_review),
+    path('<str:slug>/reviews/mine/', reviews.own_review),
+    path('<str:slug>/reviews/', reviews.public_reviews),
+    path('me/auctions/', business_auctions, name='business-auctions'),
+    path('me/listings/<int:pk>/pin/', pin_listing),
+    path('me/agency-insights/', agency_insights),
+    path('me/gallery-plan/', gallery_plan),
+    path('me/listings/<int:pk>/boost/', boost),
     path("", PublicBusinessListView.as_view(), name="business-list"),
     path("me/profile/", MyBusinessView.as_view(), name="my-business"),
     path("me/dashboard/", BusinessDashboardView.as_view(), name="business-dashboard"),

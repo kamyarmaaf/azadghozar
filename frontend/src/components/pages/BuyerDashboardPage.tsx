@@ -10,12 +10,13 @@ import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
 import { useComparison } from '@/stores/comparison';
 import { useFavorites } from '@/stores/favorites';
+import { useFavoritePage } from '@/hooks/use-favorite-page';
+import { useComparisonListings } from '@/hooks/use-comparison-listings';
+import { FavoritesPager } from '@/components/vehicle/FavoritesPager';
 import { toPersianNumber, formatPrice, formatMileage } from '@/lib/utils';
 import {
   comparisonImageUrl,
-  fetchComparisonListings,
   listingImageUrl,
-  type ComparisonListing,
 } from '@/lib/listing-api';
 import { toast } from '@/hooks/use-toast';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -90,14 +91,14 @@ export function BuyerDashboardPage() {
   const navigateTo = useNavigation((s) => s.navigateTo);
   const currentUser = useAuth((state) => state.currentUser);
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
-  const favoriteListings = useFavorites((state) => state.listings);
   const mutatingFavoriteIds = useFavorites((state) => state.mutatingIds);
-  const favoritesLoading = useFavorites((state) => state.isLoading);
-  const favoritesLoaded = useFavorites((state) => state.hasLoaded);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
-  const removeFavorite = useFavorites((state) => state.removeFavorite);
   const comparisonIds = useComparison((state) => state.selectedIds);
   const [activeTab, setActiveTab] = useDashboardSection('buyer-dashboard');
+  const { listings: favoriteListings, data: favoriteData, page: favoritePage, setPage: setFavoritePage,
+    loading: favoritesLoading, error: favoritesError, reload: reloadFavorites, removeFavorite } = useFavoritePage(
+    isAuthenticated && ['dashboard', 'saved'].includes(activeTab), activeTab === 'dashboard' ? 3 : 12,
+  );
+  const favoritesLoaded = !!favoriteData;
   const [initialConversation, setInitialConversation] = useState<ListingConversation>();
   const unreadCount = useNotificationCount();
   const unreadLabel = unreadCount === null ? '' : `${toPersianNumber(unreadCount)} خوانده‌نشده`;
@@ -106,38 +107,8 @@ export function BuyerDashboardPage() {
     setInitialConversation(undefined);
     setActiveTab(tab);
   }
-  const [comparisonListings, setComparisonListings] = useState<ComparisonListing[]>([]);
-  const [comparisonLoading, setComparisonLoading] = useState(false);
-
-  useEffect(() => {
-    if (isAuthenticated && ['dashboard', 'saved'].includes(activeTab)) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [isAuthenticated, loadFavorites, activeTab]);
-
-  useEffect(() => {
-    if (activeTab !== 'compare') return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      if (comparisonIds.length === 0) {
-        setComparisonListings([]);
-        return;
-      }
-      setComparisonLoading(true);
-      fetchComparisonListings(comparisonIds, controller.signal)
-        .then((listings) => { if (!controller.signal.aborted) setComparisonListings(listings); })
-        .catch(() => {
-          if (!controller.signal.aborted) setComparisonListings([]);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setComparisonLoading(false);
-        });
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [activeTab, comparisonIds]);
+  const { listings: comparisonListings, loading: comparisonLoading, error: comparisonError,
+    reload: reloadComparison } = useComparisonListings(comparisonIds, activeTab === 'compare');
 
   const handleRemoveFavorite = async (listingId: number) => {
     try {
@@ -204,7 +175,7 @@ export function BuyerDashboardPage() {
             </CardHeader>
             <CardContent className="divide-y divide-[#e6e0d8] p-0">
               {favoritesLoading ? <p role="status" className="p-4 text-sm text-muted-foreground">در حال دریافت…</p>
-                : !favoritesLoaded ? <div className="p-4"><Button variant="outline" size="sm" onClick={() => void loadFavorites().catch(() => undefined)}>تلاش دوباره برای دریافت علاقه‌مندی‌ها</Button></div>
+                : !favoritesLoaded ? <div className="space-y-3 p-4"><p role="alert" className="text-sm text-red-700">دریافت علاقه‌مندی‌ها انجام نشد.</p><Button variant="outline" size="sm" onClick={reloadFavorites}>تلاش دوباره برای دریافت علاقه‌مندی‌ها</Button></div>
                 : favoriteListings.length === 0 ? <p className="p-4 text-sm text-muted-foreground">هنوز آگهی‌ای به علاقه‌مندی‌ها اضافه نکرده‌اید.</p>
                 : favoriteListings.slice(0, 3).map(listing => (
                   <button key={listing.id} type="button" className="flex w-full items-center gap-3 px-4 py-3 text-right transition-colors hover:bg-muted/40 sm:px-5"
@@ -229,15 +200,15 @@ export function BuyerDashboardPage() {
           <TabsContent value="saved">
             <Card>
               <CardHeader>
-                <CardTitle className="text-lg">خودروهای مورد علاقه</CardTitle>
+                <CardTitle className="text-lg">خودروهای مورد علاقه{favoriteData ? ` · ${toPersianNumber(favoriteData.count)}` : ''}</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-0 p-0">
-                {favoritesLoading && !favoritesLoaded ? (
+                {favoritesLoading ? (
                   <div className="p-10 text-center text-sm text-muted-foreground">
                     <Loader2 className="size-6 animate-spin mx-auto mb-2" />
                     در حال دریافت آگهی‌های ذخیره‌شده...
                   </div>
-                ) : favoriteListings.length === 0 ? (
+                ) : favoritesError ? <div className="space-y-3 p-6"><p role="alert" className="text-sm text-red-700">{favoritesError}</p><Button variant="outline" onClick={reloadFavorites}>تلاش دوباره</Button></div> : favoriteListings.length === 0 ? (
                   <div className="p-10 text-center">
                     <Heart className="size-10 text-muted-foreground/30 mx-auto mb-2" />
                     <p className="font-medium">هنوز آگهی‌ای ذخیره نکرده‌اید</p>
@@ -263,6 +234,7 @@ export function BuyerDashboardPage() {
                         variant="ghost"
                         size="icon"
                         className="shrink-0"
+                        aria-label="حذف از علاقه‌مندی‌ها"
                         disabled={mutatingFavoriteIds.includes(listing.id)}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -276,6 +248,7 @@ export function BuyerDashboardPage() {
                   </div>
                 ))}
               </CardContent>
+              <FavoritesPager page={favoritePage} next={!!favoriteData?.next} previous={!!favoriteData?.previous} disabled={favoritesLoading || !!mutatingFavoriteIds.length} onPage={setFavoritePage} />
             </Card>
           </TabsContent>
 
@@ -286,11 +259,16 @@ export function BuyerDashboardPage() {
                 <Loader2 className="size-5 animate-spin" />
                 در حال دریافت فهرست مقایسه...
               </div>
+            ) : comparisonError ? (
+              <Card><CardContent className="space-y-4 py-12 text-center">
+                <p role="alert" className="text-sm text-red-700">{comparisonError}</p>
+                <Button variant="outline" onClick={reloadComparison}>تلاش دوباره برای دریافت مقایسه</Button>
+              </CardContent></Card>
             ) : comparisonListings.length === 0 ? (
               <Card>
                 <CardContent className="py-12 text-center">
                   <GitCompare className="size-10 mx-auto text-muted-foreground/40 mb-3" />
-                  <p className="text-muted-foreground mb-4">هنوز خودرویی برای مقایسه انتخاب نکرده‌اید.</p>
+                  <p className="text-muted-foreground mb-4">{comparisonIds.length ? 'آگهی‌های انتخاب‌شده دیگر در دسترس نیستند.' : 'هنوز خودرویی برای مقایسه انتخاب نکرده‌اید.'}</p>
                   <Button onClick={() => navigateTo('comparison')}>انتخاب خودرو</Button>
                 </CardContent>
               </Card>

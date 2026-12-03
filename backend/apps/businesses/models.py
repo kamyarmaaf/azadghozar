@@ -310,3 +310,6 @@ class BusinessSubscription(models.Model):
 
     def __str__(self) -> str:
         return f"{self.business} - {self.get_plan_display()}"
+
+from .gallery_models import GalleryPlan, GalleryCycle, GalleryAllocation, GalleryPurchase, GalleryBoost, AgencyPin  # noqa: E402,F401
+from .review_models import BusinessReview  # noqa: E402,F401

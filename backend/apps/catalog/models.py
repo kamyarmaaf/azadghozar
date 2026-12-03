@@ -4,7 +4,7 @@ from uuid import uuid4
 from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models.functions import Lower, Upper
+from django.db.models.functions import Lower, Upper, Coalesce
 
 
 class TimestampedModel(models.Model):
@@ -395,10 +395,17 @@ class VehicleListing(TimestampedModel):
     )
     rejection_reason = models.TextField(blank=True)
     published_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    boosted_at = models.DateTimeField(null=True, blank=True)
+    pinned_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    custom_title = models.CharField(max_length=180, blank=True)
+    requested_instant_sale = models.BooleanField(default=False)
+    video2 = models.FileField(upload_to=listing_video_upload_to, blank=True)
 
     class Meta:
         ordering = ("-created_at", "-id")
         indexes = [
+            models.Index(Coalesce('boosted_at', 'created_at').desc(), models.F('id').desc(), condition=models.Q(status='active'), name='listing_boost_feed_idx'),
             models.Index(
                 fields=("status", "-created_at"),
                 name="listing_status_created_idx",
@@ -499,6 +506,17 @@ class VehicleListing(TimestampedModel):
         return f"{self.brand_name} {self.model_name} ({self.production_year})"
 
 
+class FreeListingPeriod(models.Model):
+    user = models.ForeignKey('accounts.User', on_delete=models.CASCADE)
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(db_index=True)
+    listing = models.ForeignKey(VehicleListing, null=True, blank=True, on_delete=models.SET_NULL)
+    consumed = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', '-ends_at'], name='free_plan_user_end_idx')]
+
+
 class VehicleListingImage(models.Model):
     listing = models.ForeignKey(
         VehicleListing,
@@ -525,6 +543,10 @@ class VehicleListingImage(models.Model):
 
 
 class VehicleAuction(TimestampedModel):
+    created_by = models.ForeignKey('accounts.User', null=True, blank=True, on_delete=models.SET_NULL, related_name='created_auctions')
+    creation_request_id = models.UUIDField(null=True, blank=True, editable=False)
+    creation_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    first_published_at = models.DateTimeField(null=True, blank=True, editable=False)
     listing = models.ForeignKey(VehicleListing, on_delete=models.PROTECT, related_name="auctions")
     start_price = models.PositiveBigIntegerField()
     min_increment = models.PositiveBigIntegerField()
@@ -538,6 +560,7 @@ class VehicleAuction(TimestampedModel):
     class Meta:
         indexes = [models.Index(fields=("published", "ends_at"), name="auction_published_end_idx")]
         constraints = [
+            models.UniqueConstraint(fields=('created_by', 'creation_request_id'), condition=models.Q(creation_request_id__isnull=False), name='auction_creation_request_unique'),
             models.CheckConstraint(condition=models.Q(ends_at__gt=models.F("starts_at")), name="auction_valid_window"),
             models.CheckConstraint(condition=models.Q(start_price__gt=0, min_increment__gt=0), name="auction_positive_terms"),
         ]

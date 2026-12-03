@@ -3,7 +3,7 @@ from uuid import uuid4
 import base64
 import json
 import pytest
-from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+from apps.accounts.tokens import AccessToken, RefreshToken
 from apps.accounts.models import User
 from apps.businesses.models import BusinessMembership, BusinessProfile
 from apps.catalog.models import VehicleListing, ListingFavorite, ListingConversation, ListingMessage

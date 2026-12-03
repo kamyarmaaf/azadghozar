@@ -146,13 +146,13 @@ const registrationTypes = new Set(['buyer', 'seller', 'gallery', 'agency']);
 // Keys are existing tab IDs; values are the public URL segments.
 export const dashboardSections: Partial<Record<PageId, Record<string, string>>> = {
   'buyer-dashboard': { dashboard: '', saved: 'favorites', auctions: 'auctions', compare: 'compare', history: 'history', reports: 'complaints', requests: 'requests', messages: 'messages', notifications: 'notifications', referral: 'referral', 'role-change': 'role-change', settings: 'settings' },
-  'seller-dashboard': { dashboard: '', auctions: 'auctions', 'smart-garage': 'smart-garage', listings: 'listings', visits: 'visits', inspections: 'requests', stats: 'stats', messages: 'messages', referral: 'referral', settings: 'settings' },
+  'seller-dashboard': { dashboard: '', auctions: 'auctions', 'smart-garage': 'smart-garage', listings: 'listings', subscription: 'subscription', visits: 'visits', inspections: 'requests', stats: 'stats', messages: 'messages', referral: 'referral', settings: 'settings' },
   'gallery-dashboard': { vehicles: '', auctions: 'auctions', reviews: 'reviews', visits: 'visits', requests: 'requests', messages: 'messages', add: 'add', team: 'team', subscription: 'subscription', stats: 'stats', settings: 'settings', referral: 'referral' },
   'agency-dashboard': { vehicles: '', auctions: 'auctions', reviews: 'reviews', visits: 'visits', requests: 'requests', messages: 'messages', add: 'add', team: 'team', subscription: 'subscription', stats: 'stats', settings: 'settings', referral: 'referral' },
-  'expert-dashboard': { missions: '', settings: 'settings' },
-  'smart-id-dashboard': { queue: '', records: 'records', settings: 'settings' },
-  'admin-dashboard': { dashboard: '', users: 'users', listings: 'listings', dealers: 'dealers', galleries: 'galleries', auctions: 'auctions', services: 'services', transfers: 'transfers', inspections: 'inspections', reports: 'reports', complaints: 'complaints', support: 'support', 'role-requests': 'role-requests', newsletter: 'newsletter', broadcasts: 'broadcasts', 'payment-gateways': 'payment-gateways', content: 'content', 'homepage-slides': 'homepage-slides', magazine: 'magazine', settings: 'settings' },
-  'org-panel': { dashboard: '', listings: 'listings', businesses: 'businesses', cases: 'cases', permits: 'permits', reports: 'reports' },
+  'expert-dashboard': { missions: '', referral: 'referral', settings: 'settings' },
+  'smart-id-dashboard': { queue: '', records: 'records', referral: 'referral', settings: 'settings' },
+  'admin-dashboard': { dashboard: '', users: 'users', listings: 'listings', catalog: 'catalog', dealers: 'dealers', galleries: 'galleries', reviews: 'reviews', auctions: 'auctions', services: 'services', transfers: 'transfers', inspections: 'inspections', reports: 'reports', jobs: 'jobs', complaints: 'complaints', support: 'support', 'role-requests': 'role-requests', newsletter: 'newsletter', broadcasts: 'broadcasts', 'payment-gateways': 'payment-gateways', plans: 'plans', 'privacy-requests': 'privacy-requests', referral: 'referral', content: 'content', 'homepage-slides': 'homepage-slides', magazine: 'magazine', settings: 'settings' },
+  'org-panel': { dashboard: '', listings: 'listings', businesses: 'businesses', cases: 'cases', permits: 'permits', reports: 'reports', referral: 'referral', settings: 'settings' },
 };
 
 export function dashboardSection(page: PageId, value: unknown): string {
@@ -225,7 +225,16 @@ export function buildPageUrl(page: PageId, data: Record<string, unknown> = {}): 
   if (page === 'article-detail' && articleSlug) pathname = `/magazine/${segment(articleSlug)}`;
 
   const params = new URLSearchParams();
-  if (page === 'login' && (data.returnTo === 'tariffs' || data.returnTo === 'wallet' || data.returnTo === 'listing-alerts')) addValue(params, 'return_to', data.returnTo);
+  if (page === 'wallet' || page === 'gallery-dashboard' || page === 'agency-dashboard') {
+    if (['standard', 'pro', 'agency'].includes(String(data.tier))) addValue(params, 'tier', data.tier);
+    if ([3, 6, 12].includes(Number(data.term))) addValue(params, 'term', data.term);
+  }
+  if (page === 'wallet' && Number.isInteger(Number(data.amount)) && Number(data.amount) >= 1000 && Number(data.amount) <= 100000000) addValue(params, 'amount', data.amount);
+  if (page === 'wallet' && ['gallery-plan', 'agency-plan'].includes(String(data.returnTo))) addValue(params, 'return_to', data.returnTo);
+  if (page === 'login' && (data.returnTo === 'tariffs' || data.returnTo === 'wallet' || data.returnTo === 'listing-alerts' || data.returnTo === 'smart-id')) addValue(params, 'return_to', data.returnTo);
+  if (page === 'login' && data.returnTo === 'business-review' && typeof data.businessSlug === 'string' && data.businessSlug.length > 0 && data.businessSlug.length <= 220 && (data.kind === 'gallery' || data.kind === 'agency')) {
+    addValue(params, 'return_to', 'business-review'); addValue(params, 'business', data.businessSlug); addValue(params, 'kind', data.kind);
+  }
   if (page === 'login' && isAuctionId(data.auctionId)) addValue(params, 'auction', data.auctionId);
   if (page === 'smart-id' && data.intent === 'add') addValue(params, 'intent', 'add');
   if (page === 'buy') buildBuyQuery(data, params);
@@ -269,6 +278,10 @@ function buyData(params: URLSearchParams): Record<string, unknown> | null {
 export function parsePageLocation(pathname: string, search = ''): RouteLocation {
   const path = cleanPathname(pathname);
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const planChoice = {
+    ...(['standard', 'pro', 'agency'].includes(params.get('tier') || '') ? { tier: params.get('tier') } : {}),
+    ...([3, 6, 12].includes(Number(params.get('term'))) ? { term: Number(params.get('term')) } : {}),
+  };
   for (const [pageValue, sections] of Object.entries(dashboardSections)) {
     const page = pageValue as PageId;
     const base = staticPaths[page];
@@ -280,7 +293,7 @@ export function parsePageLocation(pathname: string, search = ''): RouteLocation 
       const slug = path.slice(base.length + 1);
       const section = Object.keys(sections).find(key => sections[key] === slug);
       // Unknown sections stay within the protected dashboard, at its default section.
-      return { page, data: section ? { section } : null };
+      return { page, data: section ? { section, ...(['gallery-dashboard', 'agency-dashboard'].includes(page) && section === 'subscription' ? planChoice : {}) } : null };
     }
   }
   const dynamicRoutes: Array<[RegExp, PageId, string]> = [
@@ -300,9 +313,14 @@ export function parsePageLocation(pathname: string, search = ''): RouteLocation 
   }
 
   const page = pathPages.get(path) || 'home';
+  if (page === 'wallet') {
+    const amount = Number(params.get('amount'));
+    return { page, data: { ...(Number.isInteger(amount) && amount >= 1000 && amount <= 100000000 ? { amount } : {}), ...(['gallery-plan', 'agency-plan'].includes(params.get('return_to') || '') ? { returnTo: params.get('return_to'), ...planChoice } : {}) } };
+  }
   const intent = params.get('intent') === 'add' ? { intent: 'add' } : {};
   const returnTo = params.get('return_to');
-  if (page === 'login' && (returnTo === 'tariffs' || returnTo === 'wallet' || returnTo === 'listing-alerts')) return { page, data: { returnTo } };
+  if (page === 'login' && returnTo === 'business-review' && params.get('business') && params.get('business')!.length <= 220 && ['gallery', 'agency'].includes(params.get('kind') || '')) return { page, data: { returnTo, businessSlug: params.get('business'), kind: params.get('kind') } };
+  if (page === 'login' && (returnTo === 'tariffs' || returnTo === 'wallet' || returnTo === 'listing-alerts' || returnTo === 'smart-id')) return { page, data: { returnTo } };
   const auctionId = params.get('auction');
   if (page === 'login' && isAuctionId(auctionId)) return { page, data: { auctionId } };
   if (page === 'smart-id' && intent.intent) return { page, data: intent };

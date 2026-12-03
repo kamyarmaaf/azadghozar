@@ -7,8 +7,8 @@
 پس از جایگزینی فایل‌های بک‌اند، مایگریشن جدید را اجرا کنید:
 
 ```bash
-docker compose -f compose.yaml -f compose.dev.yaml up -d --build
-docker compose -f compose.yaml -f compose.dev.yaml exec backend python manage.py migrate
+docker compose -p karvo -f compose.yaml -f compose.dev.yaml up -d --build
+docker compose -p karvo -f compose.yaml -f compose.dev.yaml exec backend python manage.py migrate
 ```
 
 فرانت را با تنظیمات معمول پروژه و آدرس API بک‌اند اجرا کنید. ورود کاربر برای ارسال و مشاهدهٔ پیام‌ها لازم است. در Docker توسعه، دستور `runserver` با نصب Daphne به ASGI و WebSocket متصل است. Redis علاوه بر استفاده‌های قبلی پروژه، کانال پیام را روی پایگاه شمارهٔ ۳ نگه می‌دارد؛ آدرس آن با `CHANNEL_REDIS_URL` قابل تنظیم است.
@@ -24,7 +24,7 @@ WebSocket در `/ws/catalog/messages/` باز می‌شود. مرورگر `azadg
 سروری که فقط `passenger_wsgi.py` را اجرا می‌کند WebSocket را سرو نمی‌کند. کنار Passenger، یک فرایند ASGI اجرا کنید و مسیر `/ws/` دامنه را به آن پروکسی کنید. مثال با Nginx، در حالی که HTTP فعلی روی Passenger می‌ماند:
 
 ```bash
-cd /path/to/backend/backend
+cd /path/to/karvo/backend
 CHANNEL_REDIS_URL=redis://127.0.0.1:6379/3 daphne -b 127.0.0.1 -p 8001 config.asgi:application
 ```
 

@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,78381,e=>{"use strict";var i=e.i(43476),t=e.i(16253);e.s(["GalleryDetailPage",0,function(){return(0,i.jsx)(t.BusinessDetailPage,{directoryPage:"galleries"})}])},50150,function(e){e.n(e.i(78381))}]);

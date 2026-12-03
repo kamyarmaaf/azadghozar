@@ -1,6 +1,7 @@
 import logging
 
 from django.db import transaction
+from django.conf import settings
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from kombu.exceptions import OperationalError
@@ -29,6 +30,8 @@ def schedule_support_reply_sms(sender, instance, created, raw, using, **kwargs):
         return
 
     def enqueue():
+        if not settings.CELERY_ENABLED:
+            return  # Pending deliveries are picked up by hosting_jobs.
         try:
             send_support_reply_sms.delay(instance.pk, using)
         except OperationalError:

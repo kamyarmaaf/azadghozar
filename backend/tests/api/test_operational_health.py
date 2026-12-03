@@ -70,3 +70,16 @@ def test_backup_age_detects_missing_and_stale_snapshots(tmp_path):
     assert recent_backup_available(tmp_path, 26)
     manifest(27)
     assert not recent_backup_available(tmp_path, 26)
+
+
+def test_private_backup_manifest_needs_private_archive(tmp_path):
+    from datetime import datetime, timezone
+    from apps.operations.health import recent_backup_available
+    folder = tmp_path / 'private-snapshot'
+    folder.mkdir()
+    (folder / 'database.dump').write_bytes(b'fixture')
+    (folder / 'media.tar.gz').write_bytes(b'fixture')
+    (folder / 'manifest.json').write_text(json.dumps({'version': 2, 'created_at': datetime.now(timezone.utc).isoformat()}))
+    assert not recent_backup_available(tmp_path, 26)
+    (folder / 'private-media.tar.gz').write_bytes(b'fixture')
+    assert recent_backup_available(tmp_path, 26)

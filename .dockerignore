@@ -25,6 +25,7 @@ backend/.mypy_cache
 backend/.coverage
 backend/test.sqlite3
 backend/media
+backend/private-media
 
 frontend-wrapper-backup-*
 root-files-backup-*

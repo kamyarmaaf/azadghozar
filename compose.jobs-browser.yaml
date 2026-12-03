@@ -1,0 +1,6 @@
+# Isolated test backend only; no worker executes the browser fixtures.
+services:
+  backend:
+    environment:
+      TEST_HOSTING_MODE: "1"
+      CELERY_ENABLED: "0"

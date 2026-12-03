@@ -1,1 +1,0 @@
-"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[8702],{8702:(n,e,s)=>{s.r(e),s.d(e,{InstantSalePage:()=>u});var t=s(58760),a=s(25466);function u(){return(0,t.jsx)(a.w,{kind:"instant"})}}}]);

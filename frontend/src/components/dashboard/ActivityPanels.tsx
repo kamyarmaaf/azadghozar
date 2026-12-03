@@ -1,4 +1,7 @@
 'use client';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+
 import { useEffect, useRef, useState } from 'react';
 import { useNotifications, type Notice } from '@/stores/notifications';
 import { useAuth } from '@/stores/auth';
@@ -105,6 +108,7 @@ export function ViewingHistoryPanel() {
 
 function ViewingHistoryContent() {
   const [items, setItems] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses(items.map(item => item.id));
   const [page, setPage] = useState(1);
   const [next, setNext] = useState(false);
   const [error, setError] = useState('');
@@ -113,10 +117,14 @@ function ViewingHistoryContent() {
   const [revision, setRevision] = useState(0);
   const clearController = useRef<AbortController | null>(null);
   useEffect(() => () => { clearController.current?.abort(); }, []);
+  if (useInputsChanged([page, revision])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+
+
     void operations<Page<PublicListingSummary>>(`history/?page=${page}`, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) { setItems(data.results); setNext(Boolean(data.next)); }
     }).catch(failure => {

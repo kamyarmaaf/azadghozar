@@ -46,7 +46,11 @@ INSTALLED_APPS = [
     "apps.content.apps.ContentConfig",
     "apps.service_requests.apps.ServiceRequestsConfig",
     "apps.operations.apps.OperationsConfig",
+    "apps.smartvehicles.apps.SmartVehiclesConfig",
 ]
+
+# Outside MEDIA_ROOT: served exclusively through authenticated owner-only API.
+SMART_VEHICLE_PRIVATE_ROOT = BASE_DIR / 'private-media'
 
 
 MIDDLEWARE = [
@@ -57,6 +61,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.operations.audit.AdminAuditMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -146,6 +151,7 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Tehran"
 WALLET_SANDBOX_ENABLED = DEBUG and os.getenv("WALLET_SANDBOX_ENABLED", "1") == "1"
 CELERY_BEAT_SCHEDULE = {
+    'expire-free-listings': {'task': 'apps.catalog.listing_plans.expire_free_listings', 'schedule': 60.0, 'options': {'queue': 'listing_alerts'}},
     'recover-listing-alerts': {'task': 'apps.operations.listing_alerts.recover_listing_alerts', 'schedule': 60.0, 'options': {'queue': 'listing_alerts'}},
 }
 
@@ -185,8 +191,7 @@ AUTH_USER_MODEL = "accounts.User"
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         (
-            "rest_framework_simplejwt.authentication."
-            "JWTAuthentication"
+            "apps.accounts.authentication.SessionJWTAuthentication"
         ),
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -199,6 +204,9 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "service_request_create": "10/hour",
         "service_request_track": "30/hour",
+        "service_report_otp": "10/hour",
+        "service_report_verify": "30/hour",
+        "service_report_read": "120/hour",
         "contact_message_create": "5/hour",
         "listing_conversation_create": "10/hour",
         "listing_message_create": "30/hour",

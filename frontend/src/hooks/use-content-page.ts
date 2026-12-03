@@ -1,3 +1,4 @@
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useState } from 'react';
 import {
   fetchContentPage,
@@ -13,11 +14,15 @@ export function useContentPage<T>(kind: ContentKind, query: ContentQuery) {
   const [retry, setRetry] = useState(0);
   const { page, pageSize, category, q } = query;
 
+  if (useInputsChanged([kind, page, pageSize, category, q, retry])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+
+
     const timer = window.setTimeout(() => {
       fetchContentPage<T>(kind, { page, pageSize, category, q }, { signal: controller.signal }).then(
         (response) => {

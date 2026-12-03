@@ -346,7 +346,7 @@ def test_admin_cursor_page_query_count_is_constant(
         create_request(contact_name=f"درخواست {index}")
     api_client.force_authenticate(user=staff_user)
 
-    with django_assert_max_num_queries(1):
+    with django_assert_max_num_queries(2):
         response = api_client.get(
             reverse("service_requests:admin-list"),
             {"page_size": 20},

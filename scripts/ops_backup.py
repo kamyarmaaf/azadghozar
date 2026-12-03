@@ -106,9 +106,13 @@ def backup(db_container, app_container, output_root):
         snapshot.close()
     with (destination / "media.tar.gz").open("wb") as output:
         subprocess.run(["docker", "exec", app_container, "tar", "-C", "/app/media", "-czf", "-", "."], stdout=output, check=True)
-    manifest = {"version": 1, "created_at": datetime.now(timezone.utc).isoformat(),
-        "files": {name: digest(destination / name) for name in ("database.dump", "media.tar.gz")},
+    subprocess.run(["docker", "exec", app_container, "mkdir", "-p", "/app/private-media"], check=True)
+    with (destination / "private-media.tar.gz").open("wb") as output:
+        subprocess.run(["docker", "exec", app_container, "tar", "-C", "/app/private-media", "-czf", "-", "."], stdout=output, check=True)
+    manifest = {"version": 2, "created_at": datetime.now(timezone.utc).isoformat(),
+        "files": {name: digest(destination / name) for name in ("database.dump", "media.tar.gz", "private-media.tar.gz")},
         "tables": inventory, "media": media_inventory(destination / "media.tar.gz"),
+        "private_media": media_inventory(destination / "private-media.tar.gz"),
         "consistency": "Database and fingerprints share a PostgreSQL exported snapshot. Freeze uploads/deletions for a matching media snapshot."}
     (destination / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return destination
@@ -116,13 +120,18 @@ def backup(db_container, app_container, output_root):
 
 def validate_backup(folder):
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    if manifest.get("version") != 1 or set(manifest.get("files", {})) != {"database.dump", "media.tar.gz"}:
+    expected = {"database.dump", "media.tar.gz"}
+    if manifest.get("version") == 2:
+        expected.add("private-media.tar.gz")
+    if manifest.get("version") not in (1, 2) or set(manifest.get("files", {})) != expected:
         raise ValueError("Unsupported backup manifest")
     for name, checksum in manifest["files"].items():
         if digest(folder / name) != checksum:
             raise ValueError("Backup checksum mismatch: " + name)
     if media_inventory(folder / "media.tar.gz") != manifest["media"]:
         raise ValueError("Media inventory mismatch")
+    if manifest.get("version") == 2 and media_inventory(folder / "private-media.tar.gz") != manifest.get("private_media"):
+        raise ValueError("Private media inventory mismatch")
     return manifest
 
 
@@ -151,15 +160,21 @@ def drill(folder, target_container, output_root):
             snapshot.close()
         if actual != manifest["tables"]:
             raise RuntimeError("Restored table counts or complete row fingerprints differ")
-        media_root = destination / "media"
-        media_root.mkdir()
-        with tarfile.open(folder / "media.tar.gz", "r:gz") as source:
-            source.extractall(media_root, filter="data")
-        actual_media = {str(path.relative_to(media_root)).replace("\\", "/"): digest(path) for path in media_root.rglob("*") if path.is_file()}
-        if actual_media != manifest["media"]:
-            raise RuntimeError("Restored media checksums differ")
+        inventories = [("media", "media.tar.gz", "media")]
+        if manifest.get("version") == 2:
+            inventories.append(("private-media", "private-media.tar.gz", "private_media"))
+        restored_files = 0
+        for directory, archive, inventory_key in inventories:
+            media_root = destination / directory
+            media_root.mkdir()
+            with tarfile.open(folder / archive, "r:gz") as source:
+                source.extractall(media_root, filter="data")
+            actual_media = {str(path.relative_to(media_root)).replace("\\", "/"): digest(path) for path in media_root.rglob("*") if path.is_file()}
+            if actual_media != manifest[inventory_key]:
+                raise RuntimeError("Restored media checksums differ: " + directory)
+            restored_files += len(actual_media)
         result = {"passed": True, "restored_tables": len(actual), "restored_rows": sum(item["rows"] for item in actual.values()),
-            "restored_media_files": len(actual_media), "elapsed_seconds": round(time.monotonic() - started, 2),
+            "restored_media_files": restored_files, "elapsed_seconds": round(time.monotonic() - started, 2),
             "database_fingerprints_match": True, "media_sha256_match": True}
         (destination / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         return result

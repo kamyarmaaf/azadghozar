@@ -21,6 +21,7 @@ test.sqlite3
 
 *.log
 backend/media/
+backend/private-media/
 
 frontend-wrapper-backup-*/
 root-files-backup-*/
@@ -28,3 +29,5 @@ root-files-backup-*/
 # Operational backups/reports may contain private data.
 artifacts/ops/
 backend/artifacts/ops/
+artifacts/hosting/
+backend/artifacts/hosting/

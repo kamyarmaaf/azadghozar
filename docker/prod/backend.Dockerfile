@@ -9,7 +9,7 @@ COPY --chown=app:app backend/manage.py ./manage.py
 COPY --chown=app:app backend/templates ./templates
 COPY --chown=app:app backend/static ./static
 COPY --chown=app:app backend/frontend_public ./frontend_public
-RUN mkdir -p /app/media /app/staticfiles && chown -R app:app /app/media /app/staticfiles
+RUN mkdir -p /app/media /app/staticfiles /app/private-media && chown -R app:app /app/media /app/staticfiles /app/private-media
 USER app
 EXPOSE 8000
 CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "--access-log", "/dev/null", "config.asgi:application"]

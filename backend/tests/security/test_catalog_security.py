@@ -1,7 +1,15 @@
 import pytest
 from django.urls import reverse
 
-from apps.catalog.models import Brand, VehicleModel
+from apps.catalog.models import Brand, VehicleModel, VehicleTrim
+
+
+@pytest.fixture(autouse=True)
+def isolated_catalog(db):
+    """Keep authorization assertions independent of catalog seed migrations."""
+    VehicleTrim.objects.all().delete()
+    VehicleModel.objects.all().delete()
+    Brand.objects.all().delete()
 
 
 @pytest.mark.security

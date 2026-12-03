@@ -20,6 +20,8 @@ export function LoginPage() {
   const { navigateTo, pageData } = useNavigation();
   const onSignedIn = (dashboard: Parameters<typeof navigateTo>[0]) => {
     if (pageData?.returnTo === 'tariffs') navigateTo('tariffs');
+    else if (pageData?.returnTo === 'business-review' && typeof pageData.businessSlug === 'string') navigateTo(pageData.kind === 'agency' ? 'dealership-detail' : 'gallery-detail', { businessSlug: pageData.businessSlug });
+    else if (pageData?.returnTo === 'smart-id') navigateTo('smart-id');
     else if (pageData?.returnTo === 'wallet') navigateTo('wallet');
     else if (pageData?.returnTo === 'listing-alerts') navigateTo('listing-alerts');
     else if (pageData?.auctionId) navigateTo('auction-detail', { auctionId: pageData.auctionId });

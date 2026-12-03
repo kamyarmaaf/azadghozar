@@ -1,3 +1,4 @@
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useCallback, useEffect, useState } from 'react';
 import type { CursorPage } from '@/lib/business-api';
 
@@ -18,10 +19,16 @@ export function useCursorPage<T>(fetchPage: (url: string | null, signal: AbortSi
     // Also allow retrying a failed cursor selected from the previous page.
     setRevision(value => value + 1);
   };
+  if (useInputsChanged([fetchPage, cursor, enabled, debounceMs, revision])) {
+      if (!(!enabled)) {
+          setLoading(true);
+          setError('');
+      }
+  }
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    setLoading(true); setError('');
+
     const timer = window.setTimeout(() => {
       void fetchPage(cursor, controller.signal).then(page => {
         if (controller.signal.aborted) return;

@@ -29,9 +29,7 @@ import {
 import { useNavigation } from '@/stores/navigation';
 import { useCatalogOptions } from '@/hooks/use-catalog-options';
 import { brandLabel } from '@/lib/catalog-options';
-import { useAuth } from '@/stores/auth';
-import { usePublicConfigurationState } from '@/hooks/use-public-configuration';
-import { useFavorites } from '@/stores/favorites';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
 import {
   fetchVehicleListings,
   type PublicListingSummary,
@@ -52,6 +50,7 @@ function useHomeListings(kind: 'instant' | 'latest') {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  useFavoriteStatuses(listings.map(item => item.id));
 
   useEffect(() => {
     let cancelled = false;
@@ -122,18 +121,7 @@ function SectionTitle({ children, subtitle }: { children: React.ReactNode; subti
 /*  HomePage                                                           */
 /* ------------------------------------------------------------------ */
 export function HomePage() {
-  const { settled } = usePublicConfigurationState();
-  const isAuthenticated = useAuth((state) => state.isAuthenticated);
-  const hasHydrated = useAuth((state) => state._hasHydrated);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
 
-  useEffect(() => {
-    if (hasHydrated && isAuthenticated) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [hasHydrated, isAuthenticated, loadFavorites]);
-
-  if (!settled) return <div role="status" className="flex min-h-[100svh] items-center justify-center text-sm text-muted-foreground">در حال دریافت صفحه اصلی…</div>;
 
   return (
     <div className={referenceStyles.home}>

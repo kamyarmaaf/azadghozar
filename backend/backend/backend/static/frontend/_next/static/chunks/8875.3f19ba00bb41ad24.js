@@ -1,1 +1,0 @@
-"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[8875],{58875:(e,s,a)=>{a.r(s),a.d(s,{AgencyDashboardPage:()=>r});var n=a(58760),c=a(2677);function r(){return(0,n.jsx)(c.BusinessDashboardPage,{expectedKind:"agency"})}}}]);

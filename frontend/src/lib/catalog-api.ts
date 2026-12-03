@@ -51,13 +51,18 @@ export async function fetchCatalogBrand(slug: string, signal?: AbortSignal): Pro
   return apiRequest<CatalogBrand>(`/catalog/brands/${encodeURIComponent(slug)}/`, { signal });
 }
 
-export async function fetchCatalogModels(brandSlug: string, signal?: AbortSignal): Promise<CatalogVehicleModel[]> {
-  const params = new URLSearchParams({ brand: brandSlug, page_size: '100' });
-  const page = await apiRequest<{
-    count: number;
-    next: string | null;
-    previous: string | null;
-    results: CatalogVehicleModel[];
-  }>(`/catalog/models/?${params.toString()}`, { signal });
-  return page.results;
+export interface CatalogModelPage {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: CatalogVehicleModel[];
+}
+
+export async function fetchCatalogModels(
+  brandSlug: string,
+  input: { page?: number; query?: string; signal?: AbortSignal } = {},
+): Promise<CatalogModelPage> {
+  const params = new URLSearchParams({ brand: brandSlug, page_size: '25', page: String(input.page ?? 1) });
+  if (input.query?.trim()) params.set('q', input.query.trim());
+  return apiRequest<CatalogModelPage>(`/catalog/models/?${params.toString()}`, { signal: input.signal });
 }

@@ -25,6 +25,7 @@ def test_management_requires_staff(api_client, buyer_user):
         assert api_client.get(BASE + route).status_code == 403
 
 
+@pytest.mark.django_db(transaction=True)
 def test_homepage_slides_support_video_and_image_and_publish_in_order(api_client, staff_user, settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
     api_client.force_authenticate(staff_user)
@@ -197,6 +198,7 @@ def test_discount_validated_and_exposed(api_client, buyer_user):
     buyer_user.role = "seller"
     buyer_user.save(update_fields=["role"])
     api_client.force_authenticate(buyer_user)
+    assert api_client.post('/api/v1/catalog/listing-plan/').status_code == 200
     payload = listing_payload()
     payload["original_price"] = payload["price"] - 1
     response = api_client.post(reverse("catalog:vehicle-listing-list"), payload, format="multipart")

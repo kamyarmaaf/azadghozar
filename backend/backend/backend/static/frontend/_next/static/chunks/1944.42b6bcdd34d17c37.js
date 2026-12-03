@@ -1,1 +1,0 @@
-"use strict";(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[1944],{21944:(e,r,s)=>{s.r(r),s.d(r,{DealershipDetailPage:()=>t});var a=s(58760),i=s(74597);function t(){return(0,a.jsx)(i.$,{directoryPage:"dealerships"})}}}]);

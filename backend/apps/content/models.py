@@ -32,6 +32,7 @@ class SeoContent(models.Model):
 
 
 class EducationalVideo(SeoContent):
+    is_archived = models.BooleanField(default=False, verbose_name="بایگانی شده")
     class Category(models.TextChoices):
         RULES = "rules", "قوانین"
         EDUCATION = "education", "آموزش"
@@ -105,6 +106,8 @@ class EducationalVideo(SeoContent):
 
 
 class FrequentlyAskedQuestion(models.Model):
+    is_archived = models.BooleanField(default=False, verbose_name="بایگانی شده")
+    published_at = models.DateTimeField(default=timezone.now, null=True, blank=True, verbose_name="زمان انتشار")
     class Category(models.TextChoices):
         GENERAL = "general", "عمومی"
         BUYING = "buying", "خرید خودرو"
@@ -147,6 +150,24 @@ def article_cover_upload_to(instance, filename: str) -> str:
     return f"content/article-covers/{uuid4().hex}{suffix}"
 
 
+def article_image_upload_to(instance, filename: str) -> str:
+    return f"content/article-images/{uuid4().hex}.webp"
+
+
+class ArticleImage(models.Model):
+    image = models.ImageField(upload_to=article_image_upload_to)
+    original_name = models.CharField(max_length=180, editable=False)
+    alt_text = models.CharField(max_length=300, blank=True)
+    width = models.PositiveIntegerField(editable=False)
+    height = models.PositiveIntegerField(editable=False)
+    size = models.PositiveIntegerField(editable=False)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-id',)
+
+
 def about_hero_upload_to(instance, filename: str) -> str:
     suffix = Path(filename).suffix.lower()
     return f"content/about/hero/{uuid4().hex}{suffix}"
@@ -158,6 +179,7 @@ def team_member_photo_upload_to(instance, filename: str) -> str:
 
 
 class Article(SeoContent):
+    is_archived = models.BooleanField(default=False, verbose_name="بایگانی شده")
     class Category(models.TextChoices):
         BUYING_GUIDE = "buying_guide", "راهنمای خرید"
         COMPARISON = "comparison", "مقایسه خودرو"

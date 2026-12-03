@@ -1,4 +1,5 @@
 'use client';
+import { ReportAttachments } from './ReportAttachments';
 
 import { useCallback, useState } from 'react';
 import { CheckCircle, Loader2, RefreshCw, Search, XCircle } from 'lucide-react';
@@ -96,6 +97,7 @@ export function AdminServiceRequestsPanel({ initialType = '', initialStatus = ''
             <p>کارشناس: {selected.assigned_expert_name || 'تعیین نشده'}</p>
             <p>نوبت: {selected.scheduled_for ? formatServiceSchedule(selected.scheduled_for) : 'تعیین نشده'}</p>
             <p className="whitespace-pre-wrap break-words">گزارش کارشناس: {selected.expert_note || 'ثبت نشده'}</p>
+            <ReportAttachments requestId={selected.id} files={selected.report_attachments} />
             <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void updateItem(selected, { adminNote: note }); }}>
               <label htmlFor="service-admin-note">توضیح پشتیبانی برای متقاضی</label>
               <Textarea id="service-admin-note" rows={4} maxLength={3000} value={note} onChange={(event) => setNote(event.target.value)} disabled={loading || actionId !== null} />

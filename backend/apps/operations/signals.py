@@ -1,9 +1,26 @@
 from django.conf import settings
-from django.db.models.signals import post_save, pre_save
+from django.db.models.signals import post_save, pre_save, post_delete
+from django.db import transaction
 from django.dispatch import receiver
 from apps.service_requests.models import ServiceRequestEvent
 from .models import Notification, Wallet
 from apps.catalog.models import VehicleListing
+from apps.businesses.models import BusinessProfile
+from .models import SiteSettings, HomepageBanner
+from .public_cache import invalidate_public_configuration
+
+
+@receiver(post_save, sender=SiteSettings)
+@receiver(post_delete, sender=SiteSettings)
+@receiver(post_save, sender=HomepageBanner)
+@receiver(post_delete, sender=HomepageBanner)
+@receiver(post_save, sender=VehicleListing)
+@receiver(post_delete, sender=VehicleListing)
+@receiver(post_save, sender=BusinessProfile)
+@receiver(post_delete, sender=BusinessProfile)
+def invalidate_public_after_write(sender, raw=False, using=None, **kwargs):
+    if not raw:
+        transaction.on_commit(invalidate_public_configuration, using=using)
 
 
 @receiver(post_save, sender=settings.AUTH_USER_MODEL)
@@ -38,11 +55,17 @@ def listing_notification(sender, instance, created, raw=False, **kwargs):
         from .listing_alerts import record_publication
         record_publication(instance)
     if not raw and not created and getattr(instance, "_previous_notice_status", instance.status) != instance.status:
-        Notification.objects.create(
-            user_id=instance.owner_id,
+        recipients = {instance.owner_id}
+        if instance.business_id:
+            recipients.add(instance.business.owner_id)
+        body = f"وضعیت آگهی شمارهٔ {instance.pk} به «{instance.get_status_display()}» تغییر کرد."
+        if instance.status == VehicleListing.Status.REJECTED and instance.rejection_reason:
+            body += '\n' + instance.rejection_reason
+        Notification.objects.bulk_create([Notification(
+            user_id=user_id,
             title=f"آگهی {instance.brand_name} {instance.model_name}: {instance.get_status_display()}",
-            body=f"وضعیت آگهی شمارهٔ {instance.pk} به «{instance.get_status_display()}» تغییر کرد.",
-        )
+            body=body,
+        ) for user_id in recipients])
 
 
 from apps.service_requests.models import ListingVisitRequest

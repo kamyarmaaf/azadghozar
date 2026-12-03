@@ -1,35 +1,8 @@
 # زیرساخت تست Karvo
 
-این بسته بر اساس ساختار فعلی پروژه ساخته شده است:
+تست‌های بک‌اند با Django/DRF، PostgreSQL، Redis و Celery اجرا می‌شوند. فایل‌های Compose و اسکریپت‌ها بخشی از همین مخزن هستند؛ نیازی به نصب یا جایگزینی بستهٔ نسخهٔ قدیمی نیست.
 
-- Django 5.2
-- Django REST Framework
-- PostgreSQL
-- Redis
-- Celery
-- Simple JWT
-- OTP ثبت‌نام و ورود
-
-## نکته مهم
-
-این بسته روی کدهایی که در گفت‌وگو ساخته شده‌اند تنظیم شده است. اگر نام URL، migration،
-فیلد مدل یا مسیر فایل‌ها را تغییر داده‌اید، تست مربوطه نیز باید به‌روزرسانی شود.
-
-## نصب فایل‌ها
-
-محتویات این بسته را داخل ریشه پروژه `karvo` کپی کنید؛ در همان جایی که این فایل‌ها هستند:
-
-```text
-karvo/
-├── compose.yaml
-├── compose.test.yaml
-├── run-tests.ps1
-└── backend/
-```
-
-فایل‌های اصلی پروژه overwrite نمی‌شوند، به‌جز `backend/pyproject.toml` اگر از قبل آن را دارید.
-در آن حالت ابتدا فایل قبلی را با فایل جدید ادغام کنید.
-
+فرمان‌های این راهنما را از ریشهٔ پروژه اجرا کنید. Docker Desktop باید آماده باشد. برای هر تغییر، بررسی مرتبط را اجرا و نتیجهٔ همان اجرا را ثبت کنید.
 
 ## ایزولیشن محیط تست
 
@@ -42,7 +15,7 @@ PostgreSQL، Redis، network و volumeهای تست با محیط Development ق
 ## ساخت Image تست
 
 ```powershell
-docker compose -f compose.yaml -f compose.test.yaml build test
+docker compose -p karvo-test -f compose.yaml -f compose.test.yaml build test
 ```
 
 ## تست سریع روزمره
@@ -199,23 +172,23 @@ backend/htmlcov/index.html
 ## اجرای خام بدون اسکریپت
 
 ```powershell
-docker compose -f compose.yaml -f compose.test.yaml run --rm test pytest
+docker compose -p karvo-test -f compose.yaml -f compose.test.yaml run --rm test pytest
 ```
 
 Type Check:
 
 ```powershell
-docker compose -f compose.yaml -f compose.test.yaml run --rm test mypy apps config
+docker compose -p karvo-test -f compose.yaml -f compose.test.yaml run --rm test mypy apps config
 ```
 
 Bandit:
 
 ```powershell
-docker compose -f compose.yaml -f compose.test.yaml run --rm test bandit -r apps config -x "apps/accounts/migrations,apps/businesses/migrations,apps/catalog/migrations,tests"
+docker compose -p karvo-test -f compose.yaml -f compose.test.yaml run --rm test bandit -r apps config -x "apps/accounts/migrations,apps/businesses/migrations,apps/catalog/migrations,tests"
 ```
 
 Dependency audit:
 
 ```powershell
-docker compose -f compose.yaml -f compose.test.yaml run --rm test pip-audit -r requirements.txt
+docker compose -p karvo-test -f compose.yaml -f compose.test.yaml run --rm test pip-audit -r requirements.txt
 ```

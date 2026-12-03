@@ -1,7 +1,9 @@
 'use client';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { vehicleSpecLabel } from '@/lib/listing-api';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useComparisonListings } from '@/hooks/use-comparison-listings';
 import { Check, GitCompareArrows, Loader2, Plus, Search, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -36,7 +38,6 @@ import {
   comparisonImageUrl,
   cursorFromPageUrl,
   fetchComparisonCandidates,
-  fetchComparisonListings,
   type ComparisonCandidate,
   type ComparisonListing,
 } from '@/lib/listing-api';
@@ -117,58 +118,37 @@ export function ComparisonPage() {
   const clear = useComparison((state) => state.clear);
   const syncAvailable = useComparison((state) => state.syncAvailable);
 
-  const [listings, setListings] = useState<ComparisonListing[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
+  const { listings, loading: isLoading, error: loadError, ready: comparisonReady,
+    reload: reloadComparison } = useComparisonListings(selectedIds);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [candidates, setCandidates] = useState<ComparisonCandidate[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
+  const [isLoadingCandidates, setIsLoadingCandidates] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [candidateError, setCandidateError] = useState('');
   const [candidateReloadVersion, setCandidateReloadVersion] = useState(0);
+  const candidateGeneration = useRef(0);
+  const moreRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      if (selectedIds.length === 0) {
-        setListings([]);
-        setIsLoading(false);
-        setLoadError('');
-        return;
-      }
-      setIsLoading(true);
-      setListings([]);
-      setLoadError('');
-      fetchComparisonListings(selectedIds, controller.signal)
-        .then((data) => {
-          if (controller.signal.aborted) return;
-          setListings(data);
-          if (data.length !== selectedIds.length) {
-            syncAvailable(data.map((listing) => listing.id));
-            toast({
-              title: 'فهرست مقایسه به‌روز شد',
-              description: 'آگهی غیرفعال یا حذف‌شده از مقایسه کنار گذاشته شد.',
-            });
-          }
-        })
-        .catch((error) => {
-          if (error instanceof DOMException && error.name === 'AbortError') return;
-          setLoadError(error instanceof Error ? error.message : 'دریافت اطلاعات مقایسه انجام نشد.');
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setIsLoading(false);
-        });
-    }, 0);
+    if (comparisonReady && selectedIds.length && listings.length !== selectedIds.length) {
+      syncAvailable(listings.map(listing => listing.id));
+      toast({ title: 'فهرست مقایسه به‌روز شد', description: 'آگهی غیرفعال یا حذف‌شده از مقایسه کنار گذاشته شد.' });
+    }
+  }, [comparisonReady, listings, selectedIds, syncAvailable]);
 
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [selectedIds, syncAvailable]);
-
+  if (useInputsChanged([candidateReloadVersion, pickerOpen, search])) {
+      setIsLoadingMore(false);
+      setIsLoadingCandidates(true);
+      setCandidateError('');
+      setCandidates([]);
+      setNextCursor(null);
+  }
   useEffect(() => {
+    candidateGeneration.current++;
+    moreRequest.current?.abort(); moreRequest.current = null;
+
     if (!pickerOpen) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -187,12 +167,13 @@ export function ComparisonPage() {
         signal: controller.signal,
       })
         .then((page) => {
+          if (controller.signal.aborted) return;
           setCandidates(page.results);
           setNextCursor(cursorFromPageUrl(page.next));
         })
         .catch((error) => {
-          if (error instanceof DOMException && error.name === 'AbortError') return;
-          setCandidateError(error instanceof Error ? error.message : 'دریافت آگهی‌ها انجام نشد.');
+          if (controller.signal.aborted) return;
+          setCandidateError((error instanceof Error && error.message.trim()) || 'دریافت آگهی‌ها انجام نشد. دوباره تلاش کنید.');
         })
         .finally(() => {
           if (!controller.signal.aborted) setIsLoadingCandidates(false);
@@ -202,6 +183,7 @@ export function ComparisonPage() {
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      moreRequest.current?.abort(); moreRequest.current = null;
     };
   }, [candidateReloadVersion, pickerOpen, search]);
 
@@ -225,7 +207,10 @@ export function ComparisonPage() {
   };
 
   const loadMoreCandidates = async () => {
-    if (!nextCursor || isLoadingMore) return;
+    if (!nextCursor || isLoadingMore || moreRequest.current) return;
+    const controller = new AbortController(); moreRequest.current = controller;
+    const generation = candidateGeneration.current;
+    const current = () => !controller.signal.aborted && generation === candidateGeneration.current;
     setIsLoadingMore(true);
     setCandidateError('');
     try {
@@ -233,7 +218,9 @@ export function ComparisonPage() {
         query: search,
         cursor: nextCursor,
         pageSize: 16,
+        signal: controller.signal,
       });
+      if (!current()) return;
       setCandidates((current) => {
         const knownIds = new Set(current.map((candidate) => candidate.id));
         return [
@@ -243,9 +230,12 @@ export function ComparisonPage() {
       });
       setNextCursor(cursorFromPageUrl(page.next));
     } catch (error) {
-      setCandidateError(error instanceof Error ? error.message : 'دریافت ادامه آگهی‌ها انجام نشد.');
+      if (current()) setCandidateError((error instanceof Error && error.message.trim()) || 'دریافت ادامه آگهی‌ها انجام نشد. دوباره تلاش کنید.');
     } finally {
-      setIsLoadingMore(false);
+      if (moreRequest.current === controller) {
+        moreRequest.current = null;
+        if (current()) setIsLoadingMore(false);
+      }
     }
   };
 
@@ -357,8 +347,8 @@ export function ComparisonPage() {
             {loadError ? (
               <Card className="py-0 border-destructive/40">
                 <CardContent className="py-10 text-center">
-                  <p className="text-destructive mb-4">{loadError}</p>
-                  <Button variant="outline" onClick={() => window.location.reload()}>
+                  <p role="alert" className="text-destructive mb-4">{loadError}</p>
+                  <Button variant="outline" onClick={reloadComparison}>
                     تلاش دوباره
                   </Button>
                 </CardContent>
@@ -464,7 +454,7 @@ export function ComparisonPage() {
               </div>
             ) : candidateError && candidates.length === 0 ? (
               <div className="py-12 text-center">
-                <p className="text-destructive mb-4">{candidateError}</p>
+                <p role="alert" className="text-destructive mb-4">{candidateError}</p>
                 {!searchTooShort && (
                   <Button variant="outline" onClick={() => setCandidateReloadVersion((version) => version + 1)}>
                     تلاش دوباره
@@ -523,11 +513,11 @@ export function ComparisonPage() {
               disabled={isLoadingMore}
             >
               {isLoadingMore && <Loader2 className="size-4 animate-spin" />}
-              نمایش آگهی‌های بیشتر
+              {candidateError ? 'تلاش دوباره برای دریافت ادامه' : 'نمایش آگهی‌های بیشتر'}
             </Button>
           )}
           {candidateError && candidates.length > 0 && (
-            <p className="text-xs text-destructive text-center">{candidateError}</p>
+            <p role="alert" className="text-xs text-destructive text-center">{candidateError}</p>
           )}
         </DialogContent>
       </Dialog>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, Send } from 'lucide-react';
 import { useAuth } from '@/stores/auth';
@@ -54,6 +55,7 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
   const pendingSend = useRef<{ conversationId: number; text: string; key: string } | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshFlags = useRef({ list: false, messages: false });
+  const realtimeEnabled = process.env.NEXT_PUBLIC_MESSAGES_REALTIME !== '0';
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; if (refreshTimer.current) clearTimeout(refreshTimer.current); refreshTimer.current = null; refreshFlags.current = { list: false, messages: false }; };
@@ -73,9 +75,13 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
     }, 300);
   }, []);
 
+  if (useInputsChanged([listingId, listPage, listRevision])) {
+      setLoadingList(true);
+      setListError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoadingList(true); setListError('');
+
     const request = listingId ? openListingConversation(listingId, controller.signal) : fetchListingConversations(listPage, controller.signal);
     void request.then(data => {
       if (controller.signal.aborted) return;
@@ -91,11 +97,16 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
     return () => controller.abort();
   }, [listingId, listPage, listRevision]);
 
+  if (useInputsChanged([selectedId, messagePage, messageRevision])) {
+      if (selectedId) {
+          setLoadingMessages(messages.length === 0);
+          setMessageError('');
+      }
+  }
   useEffect(() => {
     if (!selectedId) return;
     const controller = new AbortController();
-    if (!messagesRef.current.length) setLoadingMessages(true);
-    setMessageError('');
+
     const isCurrent = () => !controller.signal.aborted && selectedIdRef.current === selectedId && messagePageRef.current === messagePage;
     void fetchListingMessages(selectedId, messagePage, controller.signal).then(response => {
       if (!isCurrent()) return;
@@ -112,7 +123,7 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
   }, [selectedId, messagePage, messageRevision]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !realtimeEnabled) return;
     let stopped = false;
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -176,7 +187,18 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (socket) { socket.onclose = null; socket.close(); }
     };
-  }, [userId, listingId, refresh]);
+  }, [userId, listingId, refresh, realtimeEnabled]);
+
+  // Passenger/WSGI hosts have no WebSocket server. Refresh only visible pages,
+  // keep history bounded, pause hidden tabs and cancel pending reads on exit.
+  useEffect(() => {
+    if (!userId || (realtimeEnabled && liveStatus === 'connected')) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible' || loadingList || loadingMessages || sendLock.current) return;
+      refresh(!listingId, Boolean(selectedIdRef.current));
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [userId, realtimeEnabled, liveStatus, listingId, loadingList, loadingMessages, refresh]);
 
   function selectConversation(item: ListingConversation) {
     if (selectedIdRef.current === item.id) return;
@@ -242,7 +264,7 @@ function ConversationPanel({ listingId, initialConversation }: { listingId?: num
   return <div className="grid min-h-80 gap-4 md:grid-cols-[240px_minmax(0,1fr)]" dir="rtl">
     <section aria-label="فهرست گفتگوها" className="max-h-[480px] space-y-2 overflow-y-auto border-b pb-3 md:border-b-0 md:border-l md:pl-3">
       <h2 className="mb-1 text-sm font-bold">گفتگوهای آگهی‌ها</h2>
-      <p role="status" className={`mb-3 text-xs ${liveStatus === 'connected' ? 'text-emerald-600' : 'text-muted-foreground'}`}>{liveStatus === 'connected' ? '● پیام‌های زنده فعال است' : liveStatus === 'connecting' ? 'در حال اتصال زنده...' : 'اتصال زنده قطع است؛ در حال تلاش دوباره'}</p>
+      <p role="status" className={`mb-3 text-xs ${liveStatus === 'connected' ? 'text-emerald-600' : 'text-muted-foreground'}`}>{!realtimeEnabled ? 'پیام‌ها هر ۱۰ ثانیه به‌روزرسانی می‌شوند' : liveStatus === 'connected' ? '● پیام‌های زنده فعال است' : liveStatus === 'connecting' ? 'در حال اتصال زنده...' : 'اتصال زنده قطع است؛ در حال تلاش دوباره'}</p>
       {loadingList && <p role="status" className="flex items-center gap-2 text-xs"><Loader2 className="size-4 animate-spin" />در حال دریافت...</p>}
       {listError && <p role="alert" className="text-xs text-destructive">{listError}</p>}
       {!loadingList && !listError && !conversations.length && <p className="text-xs text-muted-foreground">هنوز گفتگویی ندارید.</p>}

@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,14 +23,17 @@ function SupportConversationDialog({ id, onClose, onChanged }: { id: string; onC
   const [revision, setRevision] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const actionLock = useRef(false);
-  const session = useRef(getAuthSessionVersion()).current;
+  const session = getAuthSessionVersion();
   const alive = useRef(true);
   const scrollArea = useRef<HTMLDivElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
+  if (useInputsChanged([id, beforeId, revision, refresh, session])) {
+      setError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setError('');
+
     void fetchAdminSupportDetail(id, { beforeId, signal: controller.signal }).then(result => {
       if (!controller.signal.aborted && session === getAuthSessionVersion()) setDetail(result);
     }).catch(reason => {
@@ -46,7 +50,8 @@ function SupportConversationDialog({ id, onClose, onChanged }: { id: string; onC
     return () => window.clearInterval(timer);
   }, [beforeId, detail?.status]);
 
-  useEffect(() => { if (!beforeId && scrollArea.current) scrollArea.current.scrollTop = scrollArea.current.scrollHeight; }, [detail?.messages.at(-1)?.id, beforeId]);
+  const lastMessageId = detail?.messages.at(-1)?.id;
+  useEffect(() => { if (!beforeId && scrollArea.current) scrollArea.current.scrollTop = scrollArea.current.scrollHeight; }, [lastMessageId, beforeId]);
 
   async function act(action: 'reply' | 'close') {
     if (actionLock.current || session !== getAuthSessionVersion()) return;
@@ -95,9 +100,13 @@ export function AdminSupportPanel() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const session = useRef(getAuthSessionVersion()).current;
+  const session = getAuthSessionVersion();
+  if (useInputsChanged([page, status, query, revision, session])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
-    const controller = new AbortController(); setLoading(true); setError('');
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void fetchAdminSupport(page, status, query, controller.signal).then(result => {
         if (controller.signal.aborted || session !== getAuthSessionVersion()) return;

@@ -15,7 +15,8 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.pagination import CursorPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
+from apps.accounts.tokens import RefreshToken
+from apps.accounts.sessions import require_live_session
 
 from apps.accounts.models import (
     Referral,
@@ -49,8 +50,10 @@ from apps.accounts.services.otp import (
 from apps.accounts.services.referral_points import award_profile_completion_points
 
 
+@transaction.atomic
 def create_authentication_response(user: User) -> dict:
     refresh = RefreshToken.for_user(user)
+    user.refresh_from_db()
 
     return {
         "access": str(refresh.access_token),
@@ -241,6 +244,10 @@ class SignupCompleteView(APIView):
 
     @transaction.atomic
     def post(self, request):
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        if request.auth is not None:
+            require_live_session(request.auth, user)
+        request.user = user
         serializer = SignupCompleteSerializer(
             data=request.data,
             context={"request": request},
@@ -410,9 +417,7 @@ class SignupCompleteView(APIView):
                 )
 
         award_profile_completion_points(request.user)
-        payload: dict[str, object] = {
-            "user": UserSerializer(request.user).data,
-        }
+        payload: dict[str, object] = create_authentication_response(request.user)
         if profile is not None:
             payload["business_registration"] = {
                 "id": profile.pk,
@@ -544,12 +549,13 @@ class PasswordResetRequestView(APIView):
 class PasswordResetConfirmView(APIView):
     permission_classes = [AllowAny]
 
+    @transaction.atomic
     def post(self, request):
         serializer = ResetPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         phone_number = serializer.validated_data["phone_number"]
 
-        user = User.objects.filter(
+        user = User.objects.select_for_update().filter(
             phone_number=phone_number,
             is_active=True,
         ).first()
@@ -674,6 +680,7 @@ class ReferralPointsView(APIView):
 
     def get(self, request):
         from apps.operations.models import SiteSettings
+        from apps.accounts.services.point_rewards import point_totals
         config = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
         entries = ReferralPointEntry.objects.filter(user=request.user)
         paginator = ReferralPointsPagination()
@@ -684,7 +691,7 @@ class ReferralPointsView(APIView):
             for entry in page
         ])
         response.data.update({
-            "balance": entries.aggregate(total=Sum("points"))["total"] or 0,
+            **point_totals(request.user),
             "referral_code": request.user.referral_code,
             "referral_count": request.user.referral_rewards.count(),
             "inviter_points": config.referral_inviter_points,
@@ -692,8 +699,9 @@ class ReferralPointsView(APIView):
             "profile_completion_points": config.profile_completion_points,
             "auction_purchase_points": config.auction_purchase_points,
             "auction_sale_points": config.auction_sale_points,
-            "redemption_enabled": False,
+            "redemption_enabled": bool(config.point_boost_cost or config.point_listing_credit_cost),
         })
+        response['Cache-Control'] = 'private, no-store'
         return response
 
 
@@ -819,6 +827,8 @@ class RoleChangeReviewView(APIView):
             raise ValidationError({"admin_note": "دلیل رد درخواست را وارد کنید."})
 
         with transaction.atomic():
+            identity = get_object_or_404(RoleChangeRequest.objects.values('user_id'), pk=pk)
+            get_object_or_404(User.objects.select_for_update(), pk=identity['user_id'])
             role_request = get_object_or_404(
                 RoleChangeRequest.objects.select_for_update().select_related(
                     "user"

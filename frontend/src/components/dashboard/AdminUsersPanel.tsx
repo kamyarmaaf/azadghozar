@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useState } from 'react';
 import { Loader2, Search } from 'lucide-react';
 import { fetchAdminUsers, type AdminUser } from '@/lib/admin-users-api';
@@ -12,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminUserDetailsDialog } from '@/components/dashboard/AdminUserDetailsDialog';
 
-export function AdminUsersPanel() {
+export function AdminUsersPanel({ onChanged }: { onChanged?: () => void } = {}) {
   const [role, setRole] = useState<UserRole | ''>('');
   const [active, setActive] = useState('');
   const [phone, setPhone] = useState('');
@@ -49,10 +50,14 @@ export function AdminUsersPanel() {
     setPageNumber(number);
   }
 
+  if (useInputsChanged([role, active, phone, cursor, retry])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+
+
     const timer = window.setTimeout(() => {
       void fetchAdminUsers({
         role: role || undefined,
@@ -62,6 +67,7 @@ export function AdminUsersPanel() {
         signal: controller.signal,
       }).then((page) => {
         if (controller.signal.aborted) return;
+        if (cursor && page.results.length === 0) { setCursor(null); setPageNumber(1); return; }
         setItems(page.results);
         setNext(page.next);
         setPrevious(page.previous);
@@ -109,7 +115,11 @@ export function AdminUsersPanel() {
             <TableCell><Button type="button" size="sm" variant="ghost" aria-label={`مشاهده اطلاعات ${user.display_name}`} onClick={(event) => setSelected({ user, trigger: event.currentTarget })}>مشاهده</Button></TableCell>
           </TableRow>)}</TableBody>
         </Table></div>}
-        {selected && <AdminUserDetailsDialog key={selected.user.id} user={selected.user} returnFocusTo={selected.trigger} onClose={() => setSelected(null)} />}
+        {selected && <AdminUserDetailsDialog key={selected.user.id} user={selected.user} returnFocusTo={selected.trigger} onClose={() => setSelected(null)} onUserChanged={updated => {
+          setSelected(current => current ? { ...current, user: updated } : current);
+          setItems(current => current.map(item => item.id === updated.id ? updated : item).filter(item => (!role || item.role === role) && (!active || item.is_active === (active === 'true'))));
+          setRetry(value => value + 1); onChanged?.();
+        }} />}
         <nav aria-label="صفحه‌بندی کاربران" className="flex flex-wrap items-center justify-center gap-3 border-t p-4">
           <Button type="button" variant="outline" disabled={!previous || loading} onClick={() => changePage(previous, Math.max(1, pageNumber - 1))}>قبلی</Button>
           <span className="text-sm" aria-live="polite">صفحه {new Intl.NumberFormat('fa-IR').format(pageNumber)}</span>

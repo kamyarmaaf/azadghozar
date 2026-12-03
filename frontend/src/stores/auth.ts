@@ -3,9 +3,11 @@
 import { create } from 'zustand';
 import { ApiError, getAuthSessionVersion, getRefreshToken, REFRESH_TOKEN_KEY } from '@/lib/api';
 import { persist } from 'zustand/middleware';
+import { toast } from 'sonner';
 import {
   claimReferralReward,
   clearSession,
+  revokeSession,
   completeSignup,
   createRoleChange,
   fetchCurrentUser,
@@ -29,6 +31,7 @@ import {
 } from '@/lib/account-api';
 import { useNotifications } from '@/stores/notifications';
 import { useFavorites } from '@/stores/favorites';
+import { acceptPhoneChangeSession, verifyPhoneChangeCode } from '@/lib/phone-change-api';
 
 export type { AuthUser, ReferralRecord, ReferralState, UserRole };
 export type PendingRoleChange = RoleChangeRequest;
@@ -99,6 +102,7 @@ interface AuthState {
     businessCover?: File;
   }) => Promise<AuthUser>;
   updateProfilePhoto: (photo: File) => Promise<AuthUser>;
+  confirmPhoneChange: (id: string, otp: string, signal?: AbortSignal) => Promise<AuthUser>;
   logout: () => void;
   updateRole: (newRole: UserRole) => void;
   setPendingRoleChange: (request: PendingRoleChange | null) => void;
@@ -119,6 +123,16 @@ function authenticatedState(user: AuthUser) {
   };
 }
 
+function closeServerSession(refresh: string, loggedOutVersion: string): void {
+  void revokeSession(refresh).catch(() => {
+    if (getAuthSessionVersion() !== loggedOutVersion) return;
+    toast.error('خروج روی این دستگاه انجام شد، اما بستن نشست در سرور کامل نشد.', {
+      id: 'server-session-logout',
+      action: { label: 'تلاش دوباره', onClick: () => closeServerSession(refresh, loggedOutVersion) },
+    });
+  });
+}
+
 let profileMutation: Promise<void> = Promise.resolve();
 let profileMutationVersion: string | null = null;
 let profileRevision = 0;
@@ -135,7 +149,11 @@ export function queueAccountProfileTask<T>(operation: () => Promise<T>): Promise
       const result = await operation();
       if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
       return result;
-    } finally { profileRevision++; }
+    } finally {
+      // A cancelled write from the previous account must not invalidate the
+      // new account's refresh that started after the storage/session switch.
+      if (version === getAuthSessionVersion()) profileRevision++;
+    }
   });
   profileMutation = pending.then(() => {}, () => {});
   return pending;
@@ -185,11 +203,10 @@ export const useAuth = create<AuthState>()(
       finishRegistration: async (input) => {
         set({ isLoading: true });
         try {
-          const version = getAuthSessionVersion();
-          const user = await completeSignup(input);
-          if (version !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
-          set(authenticatedState(user));
-          return user;
+          const result = await completeSignup(input);
+          if (result.sessionVersion !== getAuthSessionVersion()) throw new ApiError("نشست تغییر کرده است.", 409, null);
+          set(authenticatedState(result.user));
+          return result.user;
         } finally {
           set({ isLoading: false });
         }
@@ -281,7 +298,20 @@ export const useAuth = create<AuthState>()(
         return queueProfileMutation(() => updateProfilePhoto(photo), user => set(authenticatedState(user)));
       },
 
+      confirmPhoneChange: async (id, otp, signal) => {
+        const version = getAuthSessionVersion();
+        const ownerId = get().currentUser?.id;
+        if (!ownerId) throw new ApiError('ابتدا وارد حساب شوید.', 401, null);
+        const result = await queueAccountProfileTask(() => verifyPhoneChangeCode(id, 'new', otp, signal));
+        if (get().currentUser?.id !== ownerId) throw new ApiError('حساب کاربری تغییر کرده است.', 409, null);
+        const user = acceptPhoneChangeSession(result, version, ownerId);
+        profileRevision++;
+        set(authenticatedState(user));
+        return user;
+      },
+
       logout: () => {
+        const refresh = getRefreshToken();
         set({ isLoading: false });
         clearSession();
         useFavorites.getState().reset();
@@ -291,6 +321,7 @@ export const useAuth = create<AuthState>()(
           referral: defaultReferralState,
           pendingRoleChange: null,
         });
+        if (refresh) closeServerSession(refresh, getAuthSessionVersion());
       },
 
       updateRole: (newRole) => {

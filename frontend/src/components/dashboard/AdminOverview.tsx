@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import {
   Activity, ArrowLeftRight, BarChart3, Bell, Building2, Car, ChevronLeft, ClipboardCheck,
   CreditCard, FileText, Gavel, Headphones, LayoutDashboard, Mail, MessageSquareWarning, Newspaper, SearchCheck, Settings, Store, UserCog, Users,
-  type LucideIcon,
+  Star, ShieldCheck, type LucideIcon,
 } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
@@ -16,19 +16,25 @@ export const adminSections: { value: string; label: string; icon: LucideIcon; up
   { value: 'dashboard', label: 'داشبورد', icon: LayoutDashboard },
   { value: 'users', label: 'کاربران', icon: Users },
   { value: 'listings', label: 'آگهی‌ها', icon: Car },
+  { value: 'catalog', label: 'برند، مدل، تیپ و بدنه', icon: Car },
   { value: 'dealers', label: 'نمایندگی‌ها', icon: Store },
   { value: 'galleries', label: 'نمایشگاه‌ها', icon: Building2 },
+  { value: 'reviews', label: 'نظرات مجموعه‌ها', icon: Star },
   { value: 'auctions', label: 'مزایده‌ها', icon: Gavel },
   { value: 'services', label: 'خدمات', icon: ClipboardCheck },
   { value: 'transfers', label: 'درخواست‌های انتقال', icon: ArrowLeftRight },
   { value: 'inspections', label: 'درخواست‌های کارشناسی', icon: SearchCheck },
-  { value: 'reports', label: 'گزارش‌ها', icon: BarChart3, upcoming: 'گزارش‌های جامع و شمارش بازدید امروز هنوز در دسترس نیستند. آمار کاربران، آگهی‌ها و صف‌های بررسی در داشبورد نمایش داده می‌شود.' },
+  { value: 'reports', label: 'گزارش‌ها', icon: BarChart3 },
+  { value: 'jobs', label: 'پایش کارهای پس‌زمینه', icon: Activity },
   { value: 'complaints', label: 'گزارش‌ها و شکایت‌ها', icon: MessageSquareWarning },
   { value: 'support', label: 'پشتیبانی آنلاین', icon: Headphones },
   { value: 'role-requests', label: 'درخواست نقش', icon: UserCog },
   { value: 'newsletter', label: 'خبرنامه ایمیلی', icon: Mail },
   { value: 'broadcasts', label: 'اعلان همگانی', icon: Bell },
   { value: 'payment-gateways', label: 'درگاه‌های پرداخت', icon: CreditCard },
+  { value: 'plans', label: 'پلن‌ها و خریدها', icon: CreditCard },
+  { value: 'privacy-requests', label: 'درخواست‌های حذف حساب', icon: ShieldCheck },
+  { value: 'referral', label: 'امتیازها و مزایای من', icon: Star },
   { value: 'content', label: 'مدیریت محتوا', icon: FileText },
   { value: 'homepage-slides', label: 'اسلایدر صفحهٔ اصلی', icon: FileText },
   { value: 'magazine', label: 'مجله خودرو', icon: Newspaper },
@@ -38,7 +44,7 @@ export const adminSections: { value: string; label: string; icon: LucideIcon; up
 const stats: { label: string; icon: LucideIcon; target: string; metric?: DashboardMetricKey }[] = [
   { label: 'کاربران ثبت‌شده', icon: Users, target: 'users', metric: 'user_count' },
   { label: 'آگهی‌های فعال', icon: Car, target: 'listings', metric: 'active_listing_count' },
-  { label: 'بازدید امروز', icon: Activity, target: 'reports' },
+  { label: 'بازدید آگهی امروز', icon: Activity, target: 'reports', metric: 'listing_views_today' },
   { label: 'درخواست‌های باز انتقال', icon: ArrowLeftRight, target: 'transfers', metric: 'open_transfer_request_count' },
   { label: 'درخواست‌های باز کارشناسی', icon: SearchCheck, target: 'inspections', metric: 'open_inspection_request_count' },
 ];
@@ -83,7 +89,6 @@ export function AdminOverview({ onSelect, revision, children }: { onSelect: (sec
           </span>
           <strong className="mt-4 block text-2xl">{numberLabel(metric ? metrics?.[metric] : undefined)}</strong>
           <span className="mt-1 block text-sm text-[#786f68]">{label}</span>
-          {!metric && <span className="mt-1 block text-xs text-[#786038]">به‌زودی</span>}
         </button>
       ))}
     </section>
@@ -101,9 +106,9 @@ export function AdminOverview({ onSelect, revision, children }: { onSelect: (sec
       <section className={panel}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-black">فعالیت‌های اخیر</h2>
-          <span className="rounded-full bg-[#f3e8d7] px-2 py-1 text-xs text-[#65452d]">به‌زودی</span>
+          <button type="button" className="text-xs text-[#65452d] underline" onClick={() => onSelect('reports')}>مشاهده تاریخچه</button>
         </div>
-        <p className="mt-4 text-sm leading-7 text-[#786f68]">تاریخچهٔ عملیات مدیران پس از آماده شدن گزارش فعالیت‌ها در این بخش نمایش داده می‌شود.</p>
+        {summary?.recent_admin_actions ? summary.recent_admin_actions.length ? <div className="mt-3 space-y-2">{summary.recent_admin_actions.map(event => <button type="button" key={event.id} onClick={() => onSelect('reports')} className="block w-full rounded-xl bg-[#f7f4ef] p-3 text-start text-xs"><strong className="block break-words">{event.actor_label} · {event.action_label} {event.target_type}</strong><time className="mt-1 block text-[#786f68]" dateTime={event.created_at}>{new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'short', timeStyle: 'short' }).format(new Date(event.created_at))}</time></button>)}</div> : <p className="mt-4 text-sm text-[#786f68]">هنوز عملیاتی ثبت نشده است.</p> : <p className="mt-4 text-sm text-[#786f68]">{loading ? 'در حال دریافت تاریخچه…' : 'تاریخچه در دسترس نیست.'}</p>}
       </section>
       {children}
     </div>

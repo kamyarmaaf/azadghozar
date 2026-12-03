@@ -1,5 +1,6 @@
 import { apiRequest } from '@/lib/api';
 import type { UserRole } from '@/lib/account-api';
+import type { AdminAuditEvent } from '@/lib/admin-reports-api';
 
 export type DashboardMetricKey =
   | 'favorite_count'
@@ -13,6 +14,8 @@ export type DashboardMetricKey =
   | 'rejected_listing_count'
   | 'sold_listing_count'
   | 'total_views'
+  | 'listing_views_today'
+  | 'listing_contacts_today'
   | 'average_price'
   | 'member_count'
   | 'assigned_request_count'
@@ -48,6 +51,7 @@ export interface DashboardSummary {
   scope: 'personal' | 'business' | 'assigned' | 'platform' | 'platform_read_only' | 'inspection_operations';
   metrics: Partial<Record<DashboardMetricKey, number>>;
   user_growth?: { date: string; count: number }[];
+  recent_admin_actions?: AdminAuditEvent[];
   business: DashboardBusinessSummary | null;
 }
 

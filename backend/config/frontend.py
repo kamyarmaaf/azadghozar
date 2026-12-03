@@ -4,6 +4,7 @@ from django.shortcuts import render
 from django.views.static import serve
 from django.http import Http404
 from django.utils.html import format_html
+from apps.content.indexing import is_private_page, private_page_html, PRIVATE_ROBOTS
 import json
 import re
 
@@ -11,10 +12,16 @@ import re
 def spa_index(request: HttpRequest, *args, **kwargs) -> HttpResponse:
     """Return the exported Next.js shell for every recognized client route."""
     response = render(request, "frontend/index.html")
-    if request.path.startswith(('/dashboard/', '/organization/')) or request.path.rstrip('/') in ('/organization', '/alerts'):
-        response['X-Robots-Tag'] = 'noindex, nofollow'
-    if re.fullmatch(r'/(magazine|blog|videos)/[^/]+/?', request.path):
-        from apps.content.seo import content_seo, absolute_seo
+    if is_private_page(request.path):
+        response['X-Robots-Tag'] = PRIVATE_ROBOTS
+        response['Cache-Control'] = 'private, no-store'
+        response.content = private_page_html(response.content.decode(response.charset)).encode(response.charset)
+        if request.path.rstrip('/') == '/newsletter/unsubscribe':
+            response['Referrer-Policy'] = 'no-referrer'
+        return response
+    from apps.content.seo import content_seo, absolute_seo, is_seo_detail_path
+    if is_seo_detail_path(request.path):
+        response['Cache-Control'] = 'no-store'
         from apps.content.discovery import public_origin
         try:
             data = absolute_seo(content_seo(request, request.path), public_origin(request) + '/')
@@ -22,10 +29,12 @@ def spa_index(request: HttpRequest, *args, **kwargs) -> HttpResponse:
             response['X-Robots-Tag'] = 'noindex, nofollow'
             response.status_code = 404
             return response
+        response['Cache-Control'] = 'no-store'
         html = response.content.decode(response.charset)
         html = re.sub(r'<title\b[^>]*>.*?</title>', '', html, flags=re.S | re.I)
         html = re.sub(r'<meta\b(?=[^>]*(?:name=[\"\'](?:description|robots|twitter:[^\"\']+)[\"\']|property=[\"\']og:[^\"\']+[\"\']))[^>]*>', '', html, flags=re.I)
         html = re.sub(r'<link\b(?=[^>]*rel=[\"\']canonical[\"\'])[^>]*>', '', html, flags=re.I)
+        html = re.sub(r'<script\b(?=[^>]*id=[\"\']content-json-ld[\"\'])[^>]*>.*?</script>', '', html, flags=re.I | re.S)
         tags = [format_html('<title>{}</title>', data['title']), format_html('<link rel="canonical" href="{}">', data['canonical'])]
         for name, value in {'description': data['description'], 'robots': data['robots'], 'twitter:card': 'summary_large_image', 'twitter:title': data['og_title'], 'twitter:description': data['og_description'], 'twitter:image': data['og_image'], 'twitter:image:alt': data['image_alt']}.items():
             tags.append(format_html('<meta name="{}" content="{}">', name, value))
@@ -35,9 +44,6 @@ def spa_index(request: HttpRequest, *args, **kwargs) -> HttpResponse:
         tags.append('<script id="content-json-ld" type="application/ld+json">' + payload + '</script>')
         html = html.replace('</head>', ''.join(str(tag) for tag in tags) + '</head>', 1)
         response.content = html.encode(response.charset)
-    if request.path.rstrip("/") == "/newsletter/unsubscribe":
-        response["Referrer-Policy"] = "no-referrer"
-        response["X-Robots-Tag"] = "noindex, nofollow"
     return response
 
 

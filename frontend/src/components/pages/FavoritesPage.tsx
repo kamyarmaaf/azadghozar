@@ -1,7 +1,8 @@
 'use client';
 import { vehicleSpecLabel } from '@/lib/listing-api';
 
-import { useEffect } from 'react';
+import { useFavoritePage } from '@/hooks/use-favorite-page';
+import { FavoritesPager } from '@/components/vehicle/FavoritesPager';
 import {
   CalendarDays,
   Fuel,
@@ -26,19 +27,8 @@ export function FavoritesPage() {
   const { navigateTo } = useNavigation();
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
   const hasHydrated = useAuth((state) => state._hasHydrated);
-  const listings = useFavorites((state) => state.listings);
   const mutatingIds = useFavorites((state) => state.mutatingIds);
-  const isLoading = useFavorites((state) => state.isLoading);
-  const hasLoaded = useFavorites((state) => state.hasLoaded);
-  const error = useFavorites((state) => state.error);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
-  const removeFavorite = useFavorites((state) => state.removeFavorite);
-
-  useEffect(() => {
-    if (hasHydrated && isAuthenticated) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [hasHydrated, isAuthenticated, loadFavorites]);
+  const { listings, data, page, setPage, loading: isLoading, error, reload, removeFavorite } = useFavoritePage();
 
   const handleRemove = async (listingId: number) => {
     try {
@@ -62,13 +52,13 @@ export function FavoritesPage() {
             مورد علاقه‌ها
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            {toPersianNumber(listings.length)} خودرو ذخیره شده
+            {data ? `${toPersianNumber(data.count)} خودرو ذخیره شده` : 'خودروهای ذخیره‌شدهٔ شما'}
           </p>
         </div>
       </div>
 
       <div className="container mx-auto px-4 py-6">
-        {!hasHydrated || (isAuthenticated && isLoading && !hasLoaded) ? (
+        {!hasHydrated || (isAuthenticated && isLoading) ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <Loader2 className="size-10 animate-spin text-gold-dark mb-3" />
             <p className="text-sm text-muted-foreground">در حال دریافت علاقه‌مندی‌ها...</p>
@@ -82,13 +72,13 @@ export function FavoritesPage() {
               <Button onClick={() => navigateTo('login')}>ورود به حساب کاربری</Button>
             </CardContent>
           </Card>
-        ) : error && listings.length === 0 ? (
+        ) : error ? (
           <Card className="border-dashed border-2">
             <CardContent className="py-16 text-center">
               <RefreshCw className="size-12 text-destructive/50 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-brand mb-2">دریافت علاقه‌مندی‌ها ناموفق بود</h3>
-              <p className="text-sm text-muted-foreground mb-4">{error}</p>
-              <Button variant="outline" onClick={() => void loadFavorites(true).catch(() => undefined)}>تلاش دوباره</Button>
+              <p role="alert" className="text-sm text-muted-foreground mb-4">{error}</p>
+              <Button variant="outline" onClick={reload}>تلاش دوباره</Button>
             </CardContent>
           </Card>
         ) : listings.length === 0 ? (
@@ -161,6 +151,7 @@ export function FavoritesPage() {
             ))}
           </div>
         )}
+        {isAuthenticated && <FavoritesPager page={page} next={!!data?.next} previous={!!data?.previous} disabled={isLoading || !!mutatingIds.length} onPage={setPage} />}
       </div>
     </div>
   );

@@ -19,8 +19,17 @@ from apps.service_requests.views import (
 
 
 app_name = "service_requests"
+from .expert_tools import ExpertSummaryView, ReportAttachmentDownloadView
+from .guest_reports import GuestReportOtpView, GuestReportVerifyView, GuestReportView, GuestReportTextView, GuestReportAttachmentView
 
 urlpatterns = [
+    path('guest-report/request-otp/', GuestReportOtpView.as_view(), name='guest-report-otp'),
+    path('guest-report/verify/', GuestReportVerifyView.as_view(), name='guest-report-verify'),
+    path('guest-report/<uuid:request_id>/', GuestReportView.as_view(), name='guest-report'),
+    path('guest-report/<uuid:request_id>/download/', GuestReportTextView.as_view(), name='guest-report-text'),
+    path('guest-report/<uuid:request_id>/attachments/<uuid:attachment_id>/', GuestReportAttachmentView.as_view(), name='guest-report-attachment'),
+    path('expert/summary/', ExpertSummaryView.as_view(), name='expert-summary'),
+    path('<uuid:request_id>/report-attachments/<uuid:attachment_id>/', ReportAttachmentDownloadView.as_view(), name='report-download'),
     path("", ServiceRequestCreateView.as_view(), name="create"),
     path("track/", ServiceRequestTrackingView.as_view(), name="track"),
     path("mine/", MyServiceRequestListView.as_view(), name="mine"),

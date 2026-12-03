@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { auctionMoney } from '@/lib/auction-api';
 import { normalizeAuthDigits } from '@/lib/auth-input';
@@ -16,6 +17,7 @@ export function WalletPage() {
   const user = useAuth((state) => state.currentUser);
   const hydrated = useAuth((state) => state._hasHydrated);
   const navigate = useNavigation((state) => state.navigateTo);
+  const pageData = useNavigation((state) => state.pageData);
   const [wallet, setWallet] = useState<Awaited<ReturnType<typeof walletApi.get>> | null>(null);
   const [amount, setAmount] = useState('');
   const [provider, setProvider] = useState('');
@@ -24,6 +26,11 @@ export function WalletPage() {
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const request = useRef<{ key: string; id: string } | null>(null);
+  if (useInputsChanged([pageData?.amount])) {
+      const required = Number(pageData?.amount);
+      if (Number.isInteger(required) && required >= 1000 && required <= 100000000)
+          setAmount(String(required));
+  }
 
   useEffect(() => {
     if (!user) return;
@@ -85,11 +92,13 @@ export function WalletPage() {
         <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             ['اعتبار اولیه', wallet.initial_credit], ['شارژ آزمایشی', wallet.sandbox_credit],
-            ['قابل استفاده برای ودیعه', wallet.available], ['ودیعهٔ مسدودشده', wallet.held],
+            ['موجودی قابل‌مصرف', wallet.available], ['ودیعهٔ مسدودشده', wallet.held],
           ].map(([label, value]) => <div key={label} className="rounded-2xl border bg-white p-4">
             <dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-2 font-extrabold">{auctionMoney(value)}</dd>
           </div>)}
         </dl>
+        {!!wallet.purchases?.length && <section className="rounded-2xl border bg-white p-5"><h2 className="font-bold">آخرین خریدهای اتوگالری</h2><ul className="divide-y">{wallet.purchases.map(p => <li key={p.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><span>{p.kind === 'plan' ? (p.tier === 'agency' ? 'اشتراک نمایندگی آزادگذر' : p.tier === 'pro' ? 'اشتراک اتوگالری حرفه‌ای' : 'اشتراک اتوگالری عادی') : 'بسته ۵ اعتبار آگهی'}{p.kind === 'plan' && (' · ' + (p.term_months ?? 3).toLocaleString('fa-IR') + ' ماهه')} · رسید {p.id}</span><span>{auctionMoney(p.amount)} · {new Date(p.created_at).toLocaleDateString('fa-IR')}</span></li>)}</ul></section>}
+        {['gallery-plan', 'agency-plan'].includes(String(pageData?.returnTo)) && <Button variant="outline" onClick={() => navigate(pageData?.returnTo === 'agency-plan' ? 'agency-dashboard' : 'gallery-dashboard', { tab: 'subscription', tier: pageData?.tier, term: pageData?.term })}>بازگشت به خرید اشتراک</Button>}
         {wallet.sandbox_enabled && <form onSubmit={start} className="grid items-end gap-3 rounded-2xl border bg-white p-5 sm:grid-cols-[1fr_1fr_auto]">
           <h2 className="font-bold sm:col-span-3">شارژ آزمایشی کیف پول</h2>
           {wallet.gateways.length ? <>

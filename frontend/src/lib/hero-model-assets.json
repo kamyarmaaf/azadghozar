@@ -1,0 +1,26 @@
+{
+  "mercedes": {
+    "path": "/images/hero-light-3d/models/mercedes-be920eeae20d.glb",
+    "bytes": 2287464,
+    "originalBytes": 4433800,
+    "triangles": 352396
+  },
+  "bentley": {
+    "path": "/images/hero-light-3d/models/bentley-1e16d886f6c8.glb",
+    "bytes": 2921796,
+    "originalBytes": 16738764,
+    "triangles": 286233
+  },
+  "rolls": {
+    "path": "/images/hero-light-3d/models/rolls-4c85555ade92.glb",
+    "bytes": 2843596,
+    "originalBytes": 5547920,
+    "triangles": 451493
+  },
+  "porsche": {
+    "path": "/images/hero-light-3d/models/porsche-840c2b13a6fe.glb",
+    "bytes": 2841128,
+    "originalBytes": 10158852,
+    "triangles": 327487
+  }
+}

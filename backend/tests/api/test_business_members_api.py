@@ -137,3 +137,33 @@ def test_concurrent_add_to_two_businesses_creates_one_active_membership():
         results = list(pool.map(add, [owner_a, owner_b]))
     assert sorted(results) == [201, 400]
     assert BusinessMembership.objects.filter(user=user, status="active").count() == 1
+
+
+@pytest.mark.parametrize('kind', ['gallery', 'agency'])
+def test_member_search_is_server_side_paginated_and_scoped(api_client, kind):
+    owner, profile = business('search-'+kind)
+    owner.role = kind; owner.save(update_fields=['role'])
+    profile.kind = kind; profile.save(update_fields=['kind'])
+    _, other = business('outside-search')
+    for index in range(1, 24):
+        user = employee(str(index))
+        user.first_name = 'عضو'; user.last_name = 'SearchGroup'; user.save()
+        BusinessMembership.objects.create(business=profile, user=user)
+    outside = employee('24')
+    outside.first_name = 'عضو'; outside.last_name = 'SearchGroup'; outside.save()
+    BusinessMembership.objects.create(business=other, user=outside)
+    api_client.force_authenticate(owner)
+    url = reverse('businesses:business-members')
+    result = api_client.get(url, {'q': 'عضو SearchGroup', 'page_size': 20})
+    assert result.status_code == 200 and len(result.data['results']) == 20
+    second = api_client.get(result.data['next'])
+    assert len(second.data['results']) == 3 and second.data['previous']
+    assert outside.pk not in [item['user'] for item in result.data['results']+second.data['results']]
+    previous = api_client.get(second.data['previous'])
+    assert [item['id'] for item in previous.data['results']] == [item['id'] for item in result.data['results']]
+    phone = api_client.get(url, {'q': '۰۹۱۲۰۰۰۰۰۰۱'})
+    assert len(phone.data['results']) == 1 and phone.data['results'][0]['phone_number'] == '+989120000001'
+    username = api_client.get(url, {'q': 'employee-23'})
+    assert len(username.data['results']) == 1
+    assert api_client.get(url, {'q': 'no-such-member'}).data['results'] == []
+    assert api_client.get(url, {'q': 'x'*101}).status_code == 400

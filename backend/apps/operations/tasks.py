@@ -1,5 +1,6 @@
 """Durable, bounded fan-out. Progress and each batch commit together."""
 import logging
+from django.conf import settings
 from celery import shared_task
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -45,6 +46,8 @@ def deliver_notification_broadcast(broadcast_id):
 
 
 def enqueue_broadcast(broadcast_id):
+    if not settings.CELERY_ENABLED:
+        return  # Durable queued row is processed by hosting_jobs.
     # No synchronous fan-out in the HTTP request, even if the broker is unavailable.
     with deliver_notification_broadcast.app.connection_for_write(connect_timeout=3) as connection:
         deliver_notification_broadcast.app.send_task(deliver_notification_broadcast.name, args=[broadcast_id], connection=connection, retry=False)

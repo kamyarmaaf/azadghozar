@@ -83,6 +83,10 @@ const toAsciiDigits = (value: string) => value
 const numericValue = (value: string) => toAsciiDigits(value).replace(/\D/g, '');
 
 export interface CreateListingInput {
+  customTitle?: string;
+  requestedInstantSale?: boolean;
+  video2?: File | null;
+  removeVideo2?: boolean;
   brand: string;
   model: string;
   trim: string;
@@ -113,6 +117,7 @@ export interface CreateListingInput {
   contactNumber: string;
   contactPreference: string;
   images: CompressedListingImage[];
+  coverUploadIndex?: number;
   video: File | null;
 }
 
@@ -139,6 +144,13 @@ export interface ListingImage {
 }
 
 export interface VehicleListing {
+  auction_edit_locked?: boolean;
+  publication_expired?: boolean;
+  expires_at?: string | null;
+  pinned_until?: string | null;
+  custom_title?: string;
+  requested_instant_sale?: boolean;
+  video2?: string | null;
   id: number;
   owner: number;
   owner_name: string;
@@ -201,6 +213,14 @@ export interface VehicleListing {
   updated_at: string;
 }
 
+export function isListingPublicationExpired(
+  listing: Pick<VehicleListing, 'status' | 'publication_expired' | 'expires_at'>,
+  now = Date.now(),
+): boolean {
+  return listing.publication_expired === true || listing.status === 'expired'
+    || (!!listing.expires_at && Date.parse(listing.expires_at) <= now);
+}
+
 export interface PaginatedListings {
   count: number;
   next: string | null;
@@ -209,6 +229,8 @@ export interface PaginatedListings {
 }
 
 export interface AdminPendingListing {
+  requested_instant_sale?: boolean;
+  custom_title?: string;
   id: number;
   owner_name: string;
   brand_name: string;
@@ -239,6 +261,7 @@ export interface PaginatedFavorites {
 }
 
 export interface PublicListingSummary {
+  pinned_until?: string | null;
   id: number;
   brand_name: string;
   model_name: string;
@@ -402,7 +425,7 @@ export async function fetchVehicleListings(
   addQueryValue(params, 'business', query.business);
   if (query.instantSale !== undefined) addQueryValue(params, 'is_instant_sale', query.instantSale ? 'True' : 'False');
   if (query.specialSale !== undefined) addQueryValue(params, 'is_special_sale', query.specialSale ? 'True' : 'False');
-  if (query.inspected) addQueryValue(params, 'is_inspected', 'True');
+  if (query.inspected !== undefined) addQueryValue(params, 'is_inspected', query.inspected ? 'True' : 'False');
   addQueryValue(params, 'ordering', query.ordering);
   if (query.summary) addQueryValue(params, 'summary', 'true');
 
@@ -440,6 +463,20 @@ export async function fetchVehicleListing(id: number, signal?: AbortSignal): Pro
   });
 }
 
+function hasListingIdentity(value: unknown): value is { id: number; brand_name: string; model_name: string } {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return Number.isSafeInteger(item.id) && Number(item.id) > 0
+    && typeof item.brand_name === 'string' && typeof item.model_name === 'string';
+}
+
+function hasPageLinks(value: unknown): value is { next: string | null; previous: string | null } {
+  if (!value || typeof value !== 'object') return false;
+  const page = value as Record<string, unknown>;
+  return (page.next === null || typeof page.next === 'string')
+    && (page.previous === null || typeof page.previous === 'string');
+}
+
 export async function fetchComparisonCandidates(input: {
   query?: string;
   cursor?: string | null;
@@ -451,10 +488,14 @@ export async function fetchComparisonCandidates(input: {
   if (query) params.set('q', query);
   if (input.cursor) params.set('cursor', input.cursor);
   params.set('page_size', String(Math.min(Math.max(input.pageSize ?? 16, 1), 24)));
-  return apiRequest<CursorPage<ComparisonCandidate>>(
+  const page = await apiRequest<CursorPage<ComparisonCandidate>>(
     `/catalog/listings/comparison-candidates/?${params.toString()}`,
-    { signal: input.signal },
+    { signal: input.signal, cache: 'no-store' },
   );
+  if (!hasPageLinks(page) || !Array.isArray(page.results) || !page.results.every(hasListingIdentity)) {
+    throw new Error('پاسخ فهرست خودروها معتبر نیست. دوباره تلاش کنید.');
+  }
+  return page;
 }
 
 export async function fetchComparisonListings(
@@ -463,11 +504,17 @@ export async function fetchComparisonListings(
 ): Promise<ComparisonListing[]> {
   const ids = [...new Set(listingIds)].slice(0, 4);
   if (ids.length === 0) return [];
+  if (ids.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('شناسه‌های فهرست مقایسه معتبر نیستند.');
   const params = new URLSearchParams({ ids: ids.join(',') });
-  return apiRequest<ComparisonListing[]>(
+  const listings = await apiRequest<ComparisonListing[]>(
     `/catalog/listings/comparison/?${params.toString()}`,
-    { signal },
+    { signal, cache: 'no-store' },
   );
+  if (!Array.isArray(listings) || !listings.every(item => hasListingIdentity(item) && ids.includes(item.id))
+    || new Set(listings.map(item => item.id)).size !== listings.length) {
+    throw new Error('پاسخ اطلاعات مقایسه معتبر نیست. دوباره تلاش کنید.');
+  }
+  return listings;
 }
 
 export function cursorFromPageUrl(url: string | null): string | null {
@@ -480,10 +527,26 @@ export function comparisonImageUrl(
   return listing.cover_image || '/images/car-1.jpg';
 }
 
-export async function fetchListingFavorites(page = 1): Promise<PaginatedFavorites> {
-  return apiRequest<PaginatedFavorites>(`/catalog/favorites/?page_size=100&page=${page}`, {
-    authenticated: true,
+export async function fetchListingFavorites(page = 1, signal?: AbortSignal, pageSize = 12): Promise<PaginatedFavorites> {
+  const result = await apiRequest<PaginatedFavorites>(`/catalog/favorites/?page_size=${Math.min(Math.max(pageSize, 1), 24)}&page=${page}`, {
+    authenticated: true, cache: 'no-store', signal,
   });
+  if (!hasPageLinks(result) || !Number.isSafeInteger(result.count) || result.count < 0
+    || !Array.isArray(result.results) || !result.results.every(item => item && hasListingIdentity(item.listing))
+    || result.results.length > result.count || (!result.results.length && result.count > 0)) {
+    throw new Error('پاسخ فهرست علاقه‌مندی‌ها معتبر نیست. دوباره تلاش کنید.');
+  }
+  return result;
+}
+
+export async function fetchFavoriteStatuses(ids: number[], signal?: AbortSignal): Promise<number[]> {
+  const requested = [...new Set(ids)].filter(id => Number.isSafeInteger(id) && id > 0);
+  if (!requested.length) return [];
+  if (requested.length > 100) throw new Error('حداکثر ۱۰۰ خودرو را هم‌زمان بررسی کنید.');
+  const response = await apiRequest<{ favorite_ids: number[] }>(`/catalog/favorites/status/?ids=${requested.join(',')}`, {
+    authenticated: true, cache: 'no-store', signal,
+  });
+  return response.favorite_ids.filter(id => requested.includes(id));
 }
 
 export async function addListingFavorite(
@@ -587,7 +650,12 @@ function buildListingFormData(input: CreateListingInput): FormData {
   input.images.forEach((image) => {
     body.append('images', image.file, image.file.name);
   });
+  if (input.coverUploadIndex !== undefined) body.append('cover_upload_index', String(input.coverUploadIndex));
   if (input.video) body.append('video', input.video, input.video.name);
+  if (input.customTitle !== undefined) body.append('custom_title', input.customTitle);
+  if (input.requestedInstantSale !== undefined) body.append('requested_instant_sale', String(input.requestedInstantSale));
+  if (input.video2) body.append('video2', input.video2, input.video2.name);
+  if (input.removeVideo2) body.append('remove_video2', 'true');
   return body;
 }
 

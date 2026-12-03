@@ -1,6 +1,7 @@
 'use client';
 
 import { GitCompareArrows, Heart, Loader2 } from 'lucide-react';
+import { useClock } from '@/hooks/use-clock';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -75,6 +76,8 @@ export function PublicListingCard({
     toast({ title: result === 'added' ? 'به مقایسه اضافه شد' : 'از مقایسه حذف شد' });
   };
 
+  const now = useClock();
+  const isPinned = listing.pinned_until && new Date(listing.pinned_until).getTime() > now;
   const badge = emphasis === 'instant'
     ? 'فروش فوری'
     : emphasis === 'special'
@@ -145,6 +148,7 @@ export function PublicListingCard({
               {badge}
             </Badge>
           )}
+          {isPinned && <Badge className="bg-[#183B56] text-white">پین‌شده</Badge>}
           {listing.is_inspected && <Badge className="bg-success text-white">کارشناسی شده</Badge>}
         </div>
         {discount > 0 && <span className="absolute top-3 right-3 rounded-full bg-white/95 px-3 py-1 text-xs text-brand">{toPersianNumber(discount)}٪ تخفیف</span>}

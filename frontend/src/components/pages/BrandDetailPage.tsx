@@ -1,16 +1,19 @@
 'use client';
-
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Car, Loader2, MapPin } from 'lucide-react';
 import { PublicListingCard } from '@/components/vehicle/PublicListingCard';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
 import {
   fetchCatalogBrand,
   fetchCatalogModels,
   type CatalogBrand,
-  type CatalogVehicleModel,
+  type CatalogModelPage,
 } from '@/lib/catalog-api';
 import { fetchVehicleListings, type PublicListingSummary } from '@/lib/listing-api';
 import { toPersianNumber } from '@/lib/utils';
@@ -20,13 +23,68 @@ function displayName(brand: CatalogBrand): string {
   return brand.name_fa.trim() || brand.name;
 }
 
+function BrandModels({ brand }: { brand: CatalogBrand }) {
+  const navigateTo = useNavigation(state => state.navigateTo);
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [data, setData] = useState<CatalogModelPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const title = displayName(brand);
+
+  if (useInputsChanged([brand.slug, query, page, retry])) {
+    setData(null);
+    setLoading(true);
+    setError('');
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetchCatalogModels(brand.slug, { page, query, signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setData(result); })
+        .catch(reason => {
+          if (controller.signal.aborted) return;
+          if (reason instanceof ApiError && reason.status === 404 && page > 1) setPage(1);
+          else setError(reason instanceof Error ? reason.message : 'دریافت مدل‌های برند انجام نشد.');
+        })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    }, query.trim() ? 300 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [brand.slug, query, page, retry]);
+
+  return <section aria-label={`مدل‌های ${title}`} className="mb-9 space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="text-lg font-bold">مدل‌های {title}</h2>
+      {data && <span className="text-sm text-muted-foreground">{toPersianNumber(data.count)} مدل</span>}
+    </div>
+    <Input aria-label="جست‌وجو در مدل‌های برند" placeholder="نام مدل را جست‌وجو کنید" maxLength={100} value={query} className="max-w-sm" onChange={event => { setQuery(event.target.value); setPage(1); }} />
+    {error && <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><span>{error}</span><Button type="button" variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>تلاش دوباره برای دریافت مدل‌ها</Button></div>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">در حال دریافت مدل‌ها…</p>}
+    {!loading && !error && data && (data.results.length === 0 ? <Card className="p-6 text-center text-sm text-muted-foreground">
+      <p>{query.trim() ? 'مدلی با این جست‌وجو پیدا نشد.' : 'هنوز مدلی در کاتالوگ این برند ثبت نشده است.'}</p>
+      {query && <Button type="button" variant="ghost" size="sm" className="mt-3" onClick={() => { setQuery(''); setPage(1); }}>پاک‌کردن جست‌وجو</Button>}
+    </Card> : <div className="flex flex-wrap gap-2">
+      {data.results.map(model => <Button type="button" key={model.id} variant="outline" className="h-auto min-h-9 max-w-full whitespace-normal text-start" onClick={() => navigateTo('buy', { brands: [title], search: model.name_fa || model.name })}>
+        <span className="min-w-0 break-words">{model.name_fa || model.name}</span>
+        {model.body_type && <span className="text-xs text-muted-foreground">({model.body_type})</span>}
+      </Button>)}
+    </div>)}
+    {(page > 1 || (data?.next || data?.previous)) && <nav aria-label="صفحه‌بندی مدل‌های برند" className="flex flex-wrap items-center justify-center gap-3">
+      <Button type="button" variant="outline" size="sm" disabled={loading || page <= 1} onClick={() => setPage(value => value - 1)}>قبلی</Button>
+      <span className="text-sm">صفحه {toPersianNumber(page)}</span>
+      <Button type="button" variant="outline" size="sm" disabled={loading || !data?.next} onClick={() => setPage(value => value + 1)}>بعدی</Button>
+    </nav>}
+  </section>;
+}
+
 export function BrandDetailPage() {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const pageData = useNavigation((state) => state.pageData);
   const brandSlug = typeof pageData?.brandSlug === 'string' ? pageData.brandSlug : '';
   const [brand, setBrand] = useState<CatalogBrand | null>(null);
-  const [models, setModels] = useState<CatalogVehicleModel[]>([]);
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses(listings.map(item => item.id));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -40,13 +98,9 @@ export function BrandDetailPage() {
     void fetchCatalogBrand(brandSlug, controller.signal)
       .then(async (brandResult) => {
         const title = displayName(brandResult);
-        const [modelResults, listingPage] = await Promise.all([
-          fetchCatalogModels(brandResult.slug, controller.signal),
-          fetchVehicleListings({ brand: title, page: 1, pageSize: 12, summary: true, signal: controller.signal }),
-        ]);
+        const listingPage = await fetchVehicleListings({ brand: title, page: 1, pageSize: 12, summary: true, signal: controller.signal });
         if (controller.signal.aborted) return;
         setBrand(brandResult);
-        setModels(modelResults);
         setListings(listingPage.results);
         setError('');
       })
@@ -124,21 +178,7 @@ export function BrandDetailPage() {
           </div>
         </Card>
 
-        <section className="mb-9">
-          <h2 className="mb-4 text-lg font-bold">مدل‌های {title}</h2>
-          {models.length === 0 ? (
-            <Card className="p-6 text-center text-sm text-muted-foreground">هنوز مدلی در کاتالوگ این برند ثبت نشده است.</Card>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {models.map((model) => (
-                <Button key={model.id} variant="outline" onClick={() => navigateTo('buy', { brands: [title], search: model.name_fa || model.name })}>
-                  {model.name_fa || model.name}
-                  {model.body_type && <span className="text-xs text-muted-foreground">({model.body_type})</span>}
-                </Button>
-              ))}
-            </div>
-          )}
-        </section>
+        <BrandModels key={brand.slug} brand={brand} />
 
         <section>
           <div className="mb-4 flex items-center justify-between gap-3">

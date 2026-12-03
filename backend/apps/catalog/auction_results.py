@@ -1,11 +1,11 @@
 from django.db import connection, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.db.models.functions import Now
 from django.utils import timezone
 
 from apps.accounts.services.referral_points import award_auction_trade_points
-from apps.catalog.models import AuctionResult, VehicleAuction
-from apps.operations.models import Notification
+from apps.catalog.models import AuctionResult, VehicleAuction, VehicleAuctionBid
+from apps.operations.models import AuctionDeposit, Notification
 
 
 def notify_result(result, seller_message, winner_message=None):
@@ -88,4 +88,7 @@ def update_result(auction_id, *, status=None, confirm_party=None):
 def update_deposit(auction_id, amount):
     return VehicleAuction.objects.filter(
         pk=auction_id, starts_at__gt=Now(), bid_count=0, result__isnull=True,
+    ).filter(
+        ~Exists(VehicleAuctionBid.objects.filter(auction_id=OuterRef('pk'))),
+        ~Exists(AuctionDeposit.objects.filter(auction_id=OuterRef('pk'))),
     ).update(deposit_amount=amount, updated_at=Now()) == 1

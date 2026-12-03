@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Calendar, ChevronLeft, Clock, Eye, User } from 'lucide-react';
-import ReactMarkdown from 'react-markdown';
+import { ArticleMarkdown } from './ArticleMarkdown';
 import { Badge } from '@/components/ui/badge';
 import {
   Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
@@ -87,7 +87,7 @@ export function MagazineArticleDetail({ article }: { article: Article }) {
           </div>
 
           <div className="mb-12 break-words leading-8 text-muted-foreground [&_a]:text-brand [&_a]:underline [&_h2]:mb-4 [&_h2]:mt-8 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-foreground [&_h3]:my-4 [&_h3]:font-bold [&_h3]:text-foreground [&_li]:ms-5 [&_ol]:mb-4 [&_ol]:list-decimal [&_p]:mb-4 [&_p]:whitespace-pre-line [&_strong]:text-foreground [&_ul]:mb-4 [&_ul]:list-disc">
-            <ReactMarkdown>{article.content.trim() || article.summary}</ReactMarkdown>
+            <ArticleMarkdown>{article.content.trim() || article.summary}</ArticleMarkdown>
           </div>
         </article>
 

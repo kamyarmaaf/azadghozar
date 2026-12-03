@@ -4,7 +4,7 @@ from asgiref.sync import async_to_sync, sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
 from django.urls import reverse
-from rest_framework_simplejwt.tokens import AccessToken
+from apps.accounts.tokens import AccessToken
 import pytest
 
 from apps.accounts.models import User
@@ -58,11 +58,14 @@ def test_http_message_is_pushed_only_to_the_two_participants(api_client, buyer_u
     created = api_client.post(reverse("catalog:listing-conversation-list"), {"listing_id": listing.pk})
     assert created.status_code == 201
     messages_url = reverse("catalog:listing-conversation-messages", args=[created.data["id"]])
+    buyer_token = str(AccessToken.for_user(buyer_user))
+    owner_token = str(AccessToken.for_user(owner))
+    stranger_token = str(AccessToken.for_user(stranger))
 
     async def scenario():
-        buyer_socket = socket(str(AccessToken.for_user(buyer_user)))
-        owner_socket = socket(str(AccessToken.for_user(owner)))
-        stranger_socket = socket(str(AccessToken.for_user(stranger)))
+        buyer_socket = socket(buyer_token)
+        owner_socket = socket(owner_token)
+        stranger_socket = socket(stranger_token)
         clients = (buyer_socket, owner_socket, stranger_socket)
         try:
             for client in clients:

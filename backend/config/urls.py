@@ -26,6 +26,7 @@ def health_check(request):
 
 
 urlpatterns = [
+    path('api/v1/smart-vehicles/', include('apps.smartvehicles.urls')),
     path('robots.txt', robots, name='robots'),
     path('sitemap.xml', sitemap_index, name='sitemap-index'),
     re_path(r'^sitemap-(?P<section>pages|articles|videos|cars|brands|businesses|auctions)-(?P<page>[1-9][0-9]{0,5})\.xml$', sitemap_page, name='sitemap-page'),
@@ -87,3 +88,7 @@ if settings.DEBUG or settings.SERVE_MEDIA_FILES:
         settings.MEDIA_URL,
         document_root=settings.MEDIA_ROOT,
     )
+
+if getattr(settings, 'HOSTING_PUBLIC_MEDIA', False):
+    from config.hosting import public_media
+    urlpatterns += [path('media/<path:path>', public_media, name='hosting-public-media')]

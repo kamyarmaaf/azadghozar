@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { trackServiceRequest, type ServiceRequestTrackingResult } from '@/lib/service-request-api';
+import { GuestServiceReportPanel } from './GuestServiceReportPanel';
 
 const dateTime = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -81,6 +82,11 @@ export function ServiceRequestTrackingForm({ initialCode = '', initialPhone = ''
           <p>آخرین به‌روزرسانی {dateTime.format(new Date(result.updated_at))}</p>
         </div>
       )}
+      {result?.status === 'completed' && (result.report_available
+        ? result.guest_report_allowed
+          ? <GuestServiceReportPanel key={`${result.id}:${phone}`} requestId={result.id} phone={phone.trim()} />
+          : <p className="text-sm leading-7 text-muted-foreground">گزارش و پیوست‌های این درخواست در پنل حساب ثبت‌کننده قابل دریافت است.</p>
+        : <p className="text-sm leading-7 text-muted-foreground">درخواست تکمیل شده، اما هنوز گزارش یا پیوستی برای دریافت ثبت نشده است.</p>)}
     </Card>
   );
 }

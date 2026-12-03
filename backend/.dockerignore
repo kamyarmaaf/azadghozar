@@ -30,3 +30,15 @@ frontend-wrapper-backup-*
 root-files-backup-*
 
 *.log
+
+# This Dockerfile uses backend/ as its context. Do not copy nested legacy bundles.
+/backend/
+/artifacts/
+/.pytest_cache/
+/.mypy_cache/
+/htmlcov/
+/media/
+/private-media/
+*.zip
+*.rar
+*.sqlite3

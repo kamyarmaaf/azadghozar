@@ -287,8 +287,9 @@ export async function verifySignupOtp(
 
 export async function completeSignup(
   input: SignupCompleteInput,
-): Promise<AuthUser> {
-  const response = await apiRequest<{ user: BackendUser }>(
+): Promise<{ user: AuthUser; sessionVersion: string }> {
+  const version = getAuthSessionVersion();
+  const response = await apiRequest<AuthResponse>(
     "/auth/signup/complete/",
     {
       method: "POST",
@@ -310,7 +311,8 @@ export async function completeSignup(
       }),
     },
   );
-  return mapUser(response.user);
+  const user = persistAuth(response, version);
+  return { user, sessionVersion: getAuthSessionVersion() };
 }
 
 export async function passwordLogin(
@@ -562,8 +564,17 @@ export function clearSession(): void {
   clearAuthTokens();
 }
 
+export function revokeSession(refresh: string): Promise<void> {
+  return apiRequest<void>('/auth/logout/', {
+    method: 'POST', body: JSON.stringify({ refresh }), keepalive: true,
+    cache: 'no-store', timeoutMs: 15_000,
+  });
+}
+
 
 export interface ReferralPointsPage {
+  earned: number;
+  spent: number;
   referral_code: string;
   next: string | null;
   previous: string | null;

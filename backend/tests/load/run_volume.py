@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 import requests
 from django.db import connection
-from rest_framework_simplejwt.tokens import AccessToken
+from apps.accounts.tokens import AccessToken
 from apps.accounts.models import User
 from apps.catalog.models import VehicleListing
 

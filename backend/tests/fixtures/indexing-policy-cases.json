@@ -1,0 +1,14 @@
+{
+  "private": [
+    "/login", "/login/", "/login?return_to=wallet", "/login#form", "/register?ref=synthetic-referral", "/forgot-password", "/account-type",
+    "/wallet", "/wallet?amount=3000000&return_to=gallery-plan", "/alerts", "/favorites", "/compare?ids=1,2", "/sell",
+    "/dashboard", "/dashboard/buyer", "/dashboard/admin/content", "/dashboard/gallery/team", "/dashboard/agency/subscription", "/dashboard/expert", "/dashboard/smart-id/records",
+    "/organization", "/organization/cases", "/cars/4/edit", "/cars/4/edit/media", "/auctions/preview", "/auctions/preview/4",
+    "/smart-id", "/smart-id?intent=add", "/newsletter/unsubscribe?token=synthetic-token", "/resource-not-found", "/%77allet", "//dashboard//buyer/"
+  ],
+  "public": [
+    "/", "/cars", "/cars/4", "/brands", "/brands/toyota", "/galleries/example", "/agencies/example", "/dealerships/example",
+    "/auctions", "/auctions/4", "/auctions/profiles/4", "/magazine/login", "/videos/wallet", "/services", "/services/inspection", "/services/ownership-transfer",
+    "/pricing", "/contact", "/faq", "/terms", "/privacy", "/wallets", "/smart-id-explained", "/newsletter-signup"
+  ]
+}

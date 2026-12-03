@@ -2,7 +2,12 @@
 import { useDashboardSection } from '@/hooks/use-dashboard-section';
 import { AdminMobileMenu } from '@/components/dashboard/AdminMobileMenu';
 import { AdminOverview, adminSections } from '@/components/dashboard/AdminOverview';
-import { Input } from '@/components/ui/input';
+import { AdminListingsPanel } from '@/components/dashboard/AdminListingsPanel';
+import { AdminPlansPanel } from '@/components/dashboard/AdminPlansPanel';
+import { AdminPrivacyPanel } from '@/components/dashboard/PrivacyPanel';
+import { AdminJobsMonitorPanel } from '@/components/dashboard/AdminJobsMonitorPanel';
+import { ReferralTab } from '@/components/dashboard/ReferralTab';
+import { AdminGlobalSearch } from '@/components/dashboard/AdminGlobalSearch';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 import { AdminNewsletterPanel } from '@/components/dashboard/AdminNewsletterPanel';
 import { AdminPaymentGatewaysPanel } from '@/components/dashboard/AdminPaymentGatewaysPanel';
@@ -12,6 +17,7 @@ import { AdminSupportPanel } from '@/components/dashboard/AdminSupportPanel';
 import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
 import { OrganizationCases } from '@/components/dashboard/OrganizationPanel';
 import { ContentManagementPanel, SystemSettingsPanel } from '@/components/dashboard/ContentManagementPanel';
+import { AdminCatalogPanel } from '@/components/dashboard/AdminCatalogPanel';
 
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
 import {
@@ -47,13 +53,15 @@ import {
 } from '@/lib/account-api';
 import { roleLabels } from '@/stores/auth';
 import { AdminBusinessPanel } from '@/components/business/AdminBusinessPanel';
+import { AdminBusinessReviewsPanel } from '@/components/business/BusinessReviews';
+import { AdminReportsPanel } from '@/components/dashboard/AdminReportsPanel';
 import { AdminServiceRequestsPanel } from '@/components/services/AdminServiceRequestsPanel';
 import { AdminUsersPanel } from '@/components/dashboard/AdminUsersPanel';
 import { ComingSoonNotice } from '@/components/ui/coming-soon';
 import { useAuth } from '@/stores/auth';
 import { useNavigation } from '@/stores/navigation';
 import {
-  CheckCircle, XCircle, Clock, Shield, Search, UserCog, ArrowLeftRight, Loader2,
+  CheckCircle, XCircle, Clock, Shield, UserCog, ArrowLeftRight, Loader2,
   ChevronDown, Flame, Sparkles, ChevronLeft, ArrowLeft, BellRing
 } from 'lucide-react';
 
@@ -96,7 +104,7 @@ function ListingApprovalMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48 text-right">
-        <DropdownMenuLabel>تأیید به‌عنوان</DropdownMenuLabel>
+        <DropdownMenuLabel>{listing.requested_instant_sale ? 'درخواست گالری: فروش فوری · تأیید به‌عنوان' : 'تأیید به‌عنوان'}</DropdownMenuLabel>
         <DropdownMenuItem
           className="cursor-pointer justify-start"
           onSelect={() => void onApprove(listing.id, 'regular')}
@@ -129,16 +137,16 @@ export function AdminDashboardPage() {
   const hasHydrated = useAuth((state) => state._hasHydrated);
   const canManage = hasHydrated && currentUser?.role === 'admin';
   const [summaryRevision, setSummaryRevision] = useState(0);
-  const [sectionQuery, setSectionQuery] = useState('');
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useDashboardSection('admin-dashboard');
   const activeTabRef = useRef(activeTab);
-  activeTabRef.current = activeTab;
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
   const roleController = useRef<AbortController | null>(null);
   const roleVersion = useRef(0);
   const listingController = useRef<AbortController | null>(null);
   const changeTab = (value: string) => {
-    setSectionQuery('');
+
     activeTabRef.current = value;
     setActiveTab(value);
   };
@@ -157,9 +165,6 @@ export function AdminDashboardPage() {
     if (request) { setRoleReview({ request, action }); setRoleNote(''); setRoleReviewError(''); }
   };
   const [pendingListings, setPendingListings] = useState<AdminPendingListing[]>([]);
-  const [listingCursorUrl, setListingCursorUrl] = useState<string | null>(null);
-  const [listingNext, setListingNext] = useState<string | null>(null);
-  const [listingPrevious, setListingPrevious] = useState<string | null>(null);
   const listingRequestVersion = useRef(0);
   const [listingsLoading, setListingsLoading] = useState(true);
   const [listingActionId, setListingActionId] = useState<number | null>(null);
@@ -204,22 +209,18 @@ export function AdminDashboardPage() {
   };
 
   const loadPendingListings = useCallback(async (nextUrl: string | null) => {
-    if (!['dashboard', 'listings'].includes(activeTabRef.current)) return;
+    if (activeTabRef.current !== 'dashboard') return;
     listingController.current?.abort();
     const controller = new AbortController();
     listingController.current = controller;
     const requestVersion = ++listingRequestVersion.current;
     setListingsLoading(true);
     setPendingListings([]);
-    setListingNext(null);
-    setListingPrevious(null);
     setListingsError('');
     try {
       const response = await fetchAdminPendingListings({ nextUrl, signal: controller.signal });
       if (controller.signal.aborted || listingRequestVersion.current !== requestVersion) return;
       setPendingListings(response.results);
-      setListingNext(response.next);
-      setListingPrevious(response.previous);
     } catch (error) {
       if (!controller.signal.aborted && listingRequestVersion.current === requestVersion) setListingsError(error instanceof Error ? error.message : 'خطا در دریافت آگهی‌ها');
     } finally {
@@ -233,19 +234,19 @@ export function AdminDashboardPage() {
     return () => {
       window.clearTimeout(timer);
       roleController.current?.abort();
-      roleVersion.current++;
+      roleVersion.current += 1;
     };
   }, [canManage, activeTab, roleCursor, loadPendingRequests]);
 
   useEffect(() => {
-    if (!canManage || !['dashboard', 'listings'].includes(activeTab)) return;
-    const timer = window.setTimeout(() => void loadPendingListings(activeTab === 'dashboard' ? null : listingCursorUrl), 0);
+    if (!canManage || activeTab !== 'dashboard') return;
+    const timer = window.setTimeout(() => void loadPendingListings(null), 0);
     return () => {
       window.clearTimeout(timer);
       listingController.current?.abort();
-      listingRequestVersion.current++;
+      listingRequestVersion.current += 1;
     };
-  }, [canManage, activeTab, listingCursorUrl, loadPendingListings]);
+  }, [canManage, activeTab, loadPendingListings]);
 
   const handleListingApprove = async (
     id: number,
@@ -256,11 +257,7 @@ export function AdminDashboardPage() {
       await approveVehicleListing(id, campaign);
       setSummaryRevision((value) => value + 1);
       setPendingListings((items) => items.filter((item) => item.id !== id));
-      if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
-        setListingCursorUrl(listingNext || listingPrevious);
-      } else {
-        void loadPendingListings(activeTabRef.current === 'dashboard' ? null : listingCursorUrl);
-      }
+      void loadPendingListings(null);
       setListingsError('');
     } catch (error) {
       setListingsError(error instanceof Error ? error.message : 'تأیید آگهی انجام نشد.');
@@ -282,11 +279,7 @@ export function AdminDashboardPage() {
       setSummaryRevision((value) => value + 1);
       setRejectId(null);
       setPendingListings((items) => items.filter((item) => item.id !== id));
-      if (pendingListings.length === 1 && (listingNext || listingPrevious)) {
-        setListingCursorUrl(listingNext || listingPrevious);
-      } else {
-        void loadPendingListings(activeTabRef.current === 'dashboard' ? null : listingCursorUrl);
-      }
+      void loadPendingListings(null);
       setListingsError('');
     } catch (error) {
       setRejectError(error instanceof Error ? error.message : 'رد آگهی انجام نشد.');
@@ -316,8 +309,6 @@ export function AdminDashboardPage() {
 
 
   const activeSection = adminSections.find(({ value }) => value === activeTab);
-  const search = sectionQuery.trim().replace(/\u200c/g, ' ');
-  const sectionMatches = search ? adminSections.filter(({ label }) => label.replace(/\u200c/g, ' ').includes(search)) : [];
 
   if (!hasHydrated) {
     return <div role="status" className="p-8 text-center text-muted-foreground">در حال بررسی دسترسی مدیر...</div>;
@@ -362,20 +353,7 @@ export function AdminDashboardPage() {
         <header className="sticky top-0 z-30 border-b border-[#302218]/10 bg-[#fffefc]/95 backdrop-blur">
           <div className="flex min-h-20 flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6 lg:px-8">
             <AdminMobileMenu activeSection={activeTab} onSelect={changeTab} onHome={() => navigateTo('home')} />
-            <div className="relative min-w-[9rem] max-w-xl flex-1"
-              onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setSectionQuery(''); }}
-              onKeyDown={(event) => { if (event.key === 'Escape') setSectionQuery(''); }}>
-              <Search className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-[#786f68]" />
-              <Input type="search" value={sectionQuery} onChange={(event) => setSectionQuery(event.target.value)}
-                aria-label="جست‌وجوی بخش‌های پنل" placeholder="جست‌وجوی بخش‌های پنل…"
-                className="h-11 border-[#302218]/10 bg-[#f7f4ef] pr-9 focus-visible:ring-[#b58a50]" />
-              {search && <div className="absolute inset-x-0 top-full mt-2 max-h-64 overflow-y-auto rounded-xl border border-[#302218]/10 bg-white p-2 shadow-lg">
-                {sectionMatches.length ? sectionMatches.map(({ value, label }) => (
-                  <button key={value} type="button" onClick={() => changeTab(value)} className="block w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-[#f7f4ef]">{label}</button>
-                )) : <p role="status" className="p-2 text-sm text-muted-foreground">بخشی پیدا نشد.</p>}
-                <p className="border-t px-3 py-2 text-xs text-muted-foreground">جست‌وجوی سراسری کاربران و آگهی‌ها · به‌زودی</p>
-              </div>}
-            </div>
+            <AdminGlobalSearch onSection={changeTab} />
             <div className="ms-auto flex items-center gap-2 sm:gap-3">
               <time className="hidden text-xs text-[#786f68] xl:block" dateTime={new Date().toISOString()}>
                 {new Intl.DateTimeFormat('fa-IR', { dateStyle: 'long', timeZone: 'Asia/Tehran' }).format(new Date())}
@@ -440,62 +418,12 @@ export function AdminDashboardPage() {
 
           {/* Users Tab */}
           <TabsContent value="users" className="mt-6">
-            <AdminUsersPanel />
+            <AdminUsersPanel onChanged={() => setSummaryRevision(value => value + 1)} />
           </TabsContent>
 
           {/* Listings Tab */}
           <TabsContent value="listings" className="mt-6">
-            <p role="status" className="mb-4 rounded-lg border bg-muted/30 p-3 text-sm leading-7 text-muted-foreground">آگهی‌ها با cursor در صفحه‌های ۲۰تایی و بدون شمارش کل جدول بارگیری می‌شوند. پس از بررسی جزئیات، از منوی «تأیید» مشخص کنید آگهی عادی، فروش فوری یا فروش ویژه باشد.</p>
-            <Card>
-              <CardHeader className="flex-row items-center justify-between">
-                <CardTitle className="text-lg">آگهی‌های در انتظار تایید</CardTitle>
-                <Badge variant="outline" className="bg-amber-100 text-amber-700 border-amber-200">
-                  {toPersianNumber(pendingListings.length)} آگهی در صفحهٔ جاری
-                </Badge>
-              </CardHeader>
-              <CardContent className="p-0">
-                {listingsError && <div role="alert" className="m-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><span>{listingsError}</span><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => void loadPendingListings(listingCursorUrl)}>تلاش دوباره</Button>{listingCursorUrl && <Button size="sm" variant="outline" onClick={() => setListingCursorUrl(null)}>صفحهٔ اول</Button>}</div></div>}
-                {listingsLoading && <div className="flex items-center justify-center gap-2 p-8 text-sm text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت آگهی‌ها...</div>}
-                {!listingsLoading && !listingsError && pendingListings.length === 0 && <div className="p-8 text-center"><CheckCircle className="size-12 text-emerald-500 mx-auto mb-3" /><p className="font-medium">آگهی در انتظار بررسی نیست</p></div>}
-                {pendingListings.map((v, i) => (
-                  <div key={v.id}>
-                    <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center">
-                      <OptimizedImage src={pendingListingImageUrl(v)} alt={v.brand_name} width={160} height={112} sizes="80px" className="w-20 h-14 rounded-lg object-cover shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm">{v.brand_name} {v.model_name} {v.trim_name}</p>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {v.owner_name} · {toPersianNumber(v.production_year)} · {v.price === null ? 'تماس بگیرید' : formatPrice(v.price)}
-                        </p>
-                        <p className="text-xs text-muted-foreground mt-0.5">
-                          تاریخ ثبت: {new Intl.DateTimeFormat('fa-IR').format(new Date(v.created_at))}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <Button size="sm" variant="outline" onClick={() => navigateTo('vehicle-details', { vehicleId: v.id })}>جزئیات</Button>
-                        <ListingApprovalMenu
-                          listing={v}
-                          disabled={listingActionId !== null}
-                          loading={listingActionId === v.id}
-                          onApprove={handleListingApprove}
-                        />
-                        <Button size="sm" variant="outline" className="gap-1 text-danger border-danger/30 hover:bg-danger/10" disabled={listingActionId !== null} onClick={() => openReject(v.id)}>
-                          <XCircle className="size-3.5" />
-                          رد
-                        </Button>
-                      </div>
-                    </div>
-                    {i < pendingListings.length - 1 && <Separator />}
-                  </div>
-                ))}
-                {!listingsLoading && !listingsError && (listingPrevious || listingNext) && (
-                  <nav aria-label="صفحه‌بندی صف آگهی" className="flex items-center justify-center gap-3 border-t p-4">
-                    <Button variant="outline" disabled={!listingPrevious} onClick={() => setListingCursorUrl(listingPrevious)}>صفحهٔ قبل</Button>
-                    <Button variant="outline" onClick={() => setListingCursorUrl(null)} disabled={!listingCursorUrl}>صفحهٔ اول</Button>
-                    <Button variant="outline" disabled={!listingNext} onClick={() => setListingCursorUrl(listingNext)}>صفحهٔ بعد</Button>
-                  </nav>
-                )}
-              </CardContent>
-            </Card>
+            <AdminListingsPanel key={currentUser?.id} onChanged={() => setSummaryRevision(value => value + 1)} />
           </TabsContent>
 
           <Dialog open={rejectId !== null} onOpenChange={(open) => { if (!open && listingActionId === null) setRejectId(null); }}>
@@ -642,10 +570,17 @@ export function AdminDashboardPage() {
           <TabsContent value="magazine" className="mt-6">
             <ContentManagementPanel resource="articles" />
           </TabsContent>
+          <TabsContent value="catalog" className="mt-6">{activeTab === 'catalog' && <AdminCatalogPanel />}</TabsContent>
 
           <TabsContent value="newsletter" className="mt-6"><AdminNewsletterPanel /></TabsContent>
           <TabsContent value="payment-gateways" className="mt-6"><AdminPaymentGatewaysPanel /></TabsContent>
-          <TabsContent value="auctions" className="mt-6"><AdminAuctionsPanel /></TabsContent>
+          <TabsContent value="auctions" className="mt-6"><AdminAuctionsPanel key={currentUser?.id} /></TabsContent>
+          <TabsContent value="reviews" className="mt-6"><AdminBusinessReviewsPanel /></TabsContent>
+          <TabsContent value="plans" className="mt-6"><AdminPlansPanel /></TabsContent>
+          <TabsContent value="privacy-requests" className="mt-6">{activeTab === 'privacy-requests' && <AdminPrivacyPanel />}</TabsContent>
+          <TabsContent value="referral" className="mt-6"><ReferralTab /></TabsContent>
+          <TabsContent value="reports" className="mt-6"><AdminReportsPanel /></TabsContent>
+          <TabsContent value="jobs" className="mt-6">{activeTab === 'jobs' && <AdminJobsMonitorPanel />}</TabsContent>
           <TabsContent value="complaints" className="mt-6"><OrganizationCases reviewer /></TabsContent>
           <TabsContent value="support" className="mt-6"><AdminSupportPanel /></TabsContent>
           <TabsContent value="broadcasts" className="mt-6"><AdminBroadcastPanel /></TabsContent>

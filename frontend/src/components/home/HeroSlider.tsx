@@ -78,7 +78,7 @@ function SlideVisual({ type }: { type: HeroVisual }) {
           <Gavel className="size-4" />
         </span>
         <span>
-          <strong>مزایده آنلاین · به‌زودی</strong>
+          <strong>مزایده آنلاین خودرو</strong>
           <small>رقابتی شفاف و آنلاین</small>
         </span>
       </div>
@@ -117,10 +117,12 @@ export function HeroSlider({
   footerFadeColor,
   footerFadeTransitionMs,
   banners = [],
+  allow3D = true,
 }: {
   footerFadeColor: string;
   footerFadeTransitionMs: number;
   banners?: PublicConfiguration['banners'];
+  allow3D?: boolean;
 }) {
   const navigateTo = useNavigation((state) => state.navigateTo);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -159,7 +161,7 @@ export function HeroSlider({
   const banner = banners[activeIndex];
   const videoUrl = resolveMediaUrl(banner?.video);
   const isIntegratedBanner = Boolean(banner);
-  const shouldRender3D = !isIntegratedBanner && idleReady && eligible3D && webGLAvailable === true && !sceneFailed;
+  const shouldRender3D = allow3D && !isIntegratedBanner && idleReady && eligible3D && webGLAvailable === true && !sceneFailed;
   const visualReady = isIntegratedBanner || webGLAvailable !== null && (!shouldRender3D || sceneReady);
   const motionReady = shouldRender3D && sceneReady;
   const paused = hoverPaused
@@ -191,14 +193,14 @@ export function HeroSlider({
   }, []);
 
   useEffect(() => {
-    if (isIntegratedBanner || !eligible3D || !inViewport || documentPaused) return;
+    if (!allow3D || isIntegratedBanner || !eligible3D || !inViewport || documentPaused) return;
     if ('requestIdleCallback' in window) {
       const id = window.requestIdleCallback(() => setIdleReady(true), { timeout: 3000 });
       return () => window.cancelIdleCallback(id);
     }
     const id = setTimeout(() => setIdleReady(true), 1000);
     return () => clearTimeout(id);
-  }, [isIntegratedBanner, eligible3D, inViewport, documentPaused]);
+  }, [allow3D, isIntegratedBanner, eligible3D, inViewport, documentPaused]);
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -502,13 +504,19 @@ export function HeroSlider({
             )}
             aria-hidden="true"
           >
-            <Image
+            {/* Responsive files are prebuilt for Django export; no image server is needed. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
               src={activeSlide.car.fallbackImage}
+              srcSet={activeSlide.car.fallbackSrcSet}
               alt=""
-              fill
-              priority={activeIndex === 0}
+              width={1440}
+              height={720}
+              fetchPriority={activeIndex === 0 ? 'high' : 'auto'}
+              loading="eager"
+              decoding="async"
               sizes="(max-width: 767px) 92vw, (max-width: 1199px) 58vw, 52vw"
-              className="object-contain object-center drop-shadow-[0_22px_22px_rgba(31,41,51,0.12)]"
+              className="absolute inset-0 size-full object-contain object-center drop-shadow-[0_22px_22px_rgba(31,41,51,0.12)]"
             />
           </div>
 

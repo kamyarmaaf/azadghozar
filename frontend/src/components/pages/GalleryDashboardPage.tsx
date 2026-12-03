@@ -1,6 +1,11 @@
 'use client';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useDashboardSection } from '@/hooks/use-dashboard-section';
+import { GalleryBoostButton } from '@/components/business/GalleryPlanPanel';
+import { AgencyInsightsPanel } from '@/components/business/AgencyInsightsPanel';
 import { NotificationPanel } from '@/components/dashboard/ActivityPanels';
+import { BusinessAuctionsPanel } from '@/components/business/BusinessAuctionsPanel';
+import { BusinessReviewsPanel } from '@/components/business/BusinessReviews';
 
 import { useEffect, useMemo, useState } from 'react';
 import { cn, toPersianNumber, formatPrice } from '@/lib/utils';
@@ -11,7 +16,11 @@ import {
   fetchVehicleListings,
   listingImageUrl,
   type VehicleListing,
+  type ListingQuery,
+  type ListingStatus,
 } from '@/lib/listing-api';
+import { ApiError } from '@/lib/api';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { TabsContent } from '@/components/ui/tabs';
@@ -57,40 +66,73 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
   const [listingsError, setListingsError] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [businessDashboard, setBusinessDashboard] = useState<BusinessDashboard | null>(null);
-  const [listingPage, setListingPage] = useState(1);
+  const [statsError, setStatsError] = useState('');
+  const [listingQuery, setListingQuery] = useState({ page: 1, q: '', status: '', ordering: 'newest' });
+  const [listingHasNext, setListingHasNext] = useState(false);
   const [listRevision, setListRevision] = useState(0);
   const [statsRevision, setStatsRevision] = useState(0);
   const [listingCount, setListingCount] = useState(0);
   const [registrationNotice, setRegistrationNotice] = useState<'gallery' | 'agency' | null>(null);
 
+  if (useInputsChanged([activeTab, listingQuery, listRevision])) {
+      if (!(activeTab !== 'vehicles')) {
+          setIsLoadingListings(true);
+          setListingsError('');
+          setGalleryVehicles([]);
+      }
+  }
   useEffect(() => {
     if (activeTab !== 'vehicles') return;
     const controller = new AbortController();
-    setIsLoadingListings(true);
-    setListingsError('');
+
+
+
     const timer = window.setTimeout(() => {
       void fetchVehicleListings({
-        mine: true, authenticated: true, page: listingPage, pageSize: 25, signal: controller.signal,
+        mine: true, authenticated: true, page: listingQuery.page, pageSize: 25, signal: controller.signal,
+        q: listingQuery.q, status: (listingQuery.status || undefined) as ListingStatus | undefined,
+        ordering: listingQuery.ordering as ListingQuery['ordering'],
       }).then((response) => {
         if (controller.signal.aborted) return;
         setGalleryVehicles(response.results);
         setListingCount(response.count);
+        setListingHasNext(Boolean(response.next));
       }).catch((error) => {
-        if (!controller.signal.aborted) setListingsError(error instanceof Error ? error.message : 'دریافت خودروها انجام نشد.');
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404 && listingQuery.page > 1) {
+          setListingQuery(query => ({ ...query, page: query.page - 1 }));
+        } else {
+          setListingsError(error instanceof Error ? error.message : 'دریافت خودروها انجام نشد.');
+        }
       }).finally(() => {
         if (!controller.signal.aborted) setIsLoadingListings(false);
       });
-    }, 0);
+    }, listingQuery.q ? 300 : 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [activeTab, listingPage, listRevision]);
+  }, [activeTab, listingQuery, listRevision]);
 
+  const changeListingQuery = (patch: Partial<typeof listingQuery>) => {
+    setIsLoadingListings(true);
+    setGalleryVehicles([]);
+    setListingsError('');
+    setListingCount(0);
+    setListingHasNext(false);
+    setListingQuery(query => ({ ...query, page: 1, ...patch }));
+  };
+
+  if (useInputsChanged([statsRevision, currentUser?.id])) {
+    setBusinessDashboard(null);
+    setStatsError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
     void fetchBusinessDashboard(controller.signal).then((dashboard) => {
       if (!controller.signal.aborted) setBusinessDashboard(dashboard);
-    }).catch(() => undefined);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setStatsError(error instanceof Error ? error.message : 'دریافت آمار کسب‌وکار انجام نشد.');
+    });
     return () => controller.abort();
-  }, [statsRevision]);
+  }, [statsRevision, currentUser?.id]);
 
   useEffect(() => {
     const notice = window.sessionStorage.getItem('azadgozar-business-registration-notice');
@@ -114,7 +156,7 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
     try {
       await deleteVehicleListing(listing.id);
       setGalleryVehicles((items) => items.filter((item) => item.id !== listing.id));
-      if (galleryVehicles.length === 1 && listingPage > 1) setListingPage((page) => page - 1);
+      if (galleryVehicles.length === 1 && listingQuery.page > 1) setListingQuery(query => ({ ...query, page: query.page - 1 }));
       setListRevision((value) => value + 1);
       setStatsRevision((value) => value + 1);
     } catch (error) {
@@ -138,15 +180,15 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
   ) === 'agency';
 
   const tabs = [
-    { value: 'auctions', label: 'مزایده‌های من', icon: Gavel, upcoming: 'مدیریت مزایده‌های کسب‌وکار هنوز در دسترس نیست.' },
-    { value: 'reviews', label: 'نظرات', icon: Star, upcoming: 'ثبت و مدیریت نظرات کاربران دربارهٔ کسب‌وکارها هنوز در دسترس نیست.' },
+    { value: 'auctions', label: 'مزایده‌های من', icon: Gavel },
+    { value: 'reviews', label: 'نظرات', icon: Star },
     { value: 'vehicles', label: 'مدیریت خودروها', icon: Car },
     { value: 'visits', label: 'درخواست‌های بازدید', icon: CalendarDays },
     { value: 'requests', label: 'درخواست‌های خدمات', icon: CheckCircle2 },
     { value: 'messages', label: 'پیام‌ها', icon: Bell },
     { value: 'add', label: 'افزودن خودرو', icon: Plus },
     { value: 'team', label: 'کارمندان', icon: Users },
-    { value: 'subscription', label: isAgencyAccount ? 'وضعیت اشتراک' : 'درخواست ارتقا', icon: CreditCard },
+    { value: 'subscription', label: 'اشتراک و اعتبار آگهی', icon: CreditCard },
     { value: 'stats', label: 'آمار', icon: BarChart3 },
     { value: 'settings', label: isAgencyAccount ? 'تنظیمات نمایندگی' : 'تنظیمات نمایشگاه', icon: Settings },
     { value: 'referral', label: 'دعوت و امتیازها', icon: Star },
@@ -194,6 +236,8 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
         )}
 
         {/* Stats Row - 6 cards */}
+        {statsError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><span>{statsError}</span><Button type="button" variant="outline" size="sm" onClick={() => setStatsRevision(value => value + 1)}>تلاش دوباره برای دریافت آمار</Button></div>}
+        {!businessDashboard && !statsError && <p role="status" className="mb-4 text-sm text-muted-foreground">در حال دریافت آمار کسب‌وکار…</p>}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
           {stats.map((stat) => {
             const Icon = stat.icon;
@@ -212,7 +256,23 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
         </div>
 
       </>}>
+          <TabsContent value="auctions" className="mt-6"><BusinessAuctionsPanel /></TabsContent>
+          <TabsContent value="reviews" className="mt-6"><BusinessReviewsPanel /></TabsContent>
           <TabsContent value="vehicles" className="mt-6">
+            <section aria-label="فیلتر آگهی‌های مجموعه" className="mb-4 space-y-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                <Input aria-label="جستجو در آگهی‌های مجموعه" placeholder="جستجوی برند، مدل یا شهر" maxLength={100} value={listingQuery.q} disabled={deletingId !== null} onChange={event => changeListingQuery({ q: event.target.value })} className="min-w-0 sm:max-w-sm" />
+                <select aria-label="وضعیت آگهی" value={listingQuery.status} disabled={deletingId !== null} onChange={event => changeListingQuery({ status: event.target.value })} className="h-10 rounded-md border bg-background px-3 text-sm">
+                  <option value="">همه وضعیت‌ها</option>
+                  {Object.entries(statusMap).map(([value, item]) => <option key={value} value={value}>{item.label}</option>)}
+                </select>
+                <select aria-label="مرتب‌سازی آگهی‌ها" value={listingQuery.ordering} disabled={deletingId !== null} onChange={event => changeListingQuery({ ordering: event.target.value })} className="h-10 rounded-md border bg-background px-3 text-sm">
+                  <option value="newest">جدیدترین</option><option value="cheapest">ارزان‌ترین</option><option value="priciest">گران‌ترین</option><option value="lowest-mileage">کمترین کارکرد</option>
+                </select>
+                {(listingQuery.q || listingQuery.status || listingQuery.ordering !== 'newest') && <Button variant="outline" disabled={deletingId !== null} onClick={() => changeListingQuery({ q: '', status: '', ordering: 'newest' })}>پاک‌کردن فیلترها</Button>}
+              </div>
+              {!isLoadingListings && !listingsError && <p role="status" className="text-sm text-muted-foreground">{toPersianNumber(listingCount)} آگهی مطابق فیلترها</p>}
+            </section>
             <Card>
               <CardContent className="p-0">
                 <Table>
@@ -230,8 +290,8 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
                     {isLoadingListings && (
                       <TableRow><TableCell colSpan={6}><div className="flex items-center justify-center gap-2 py-8 text-muted-foreground"><Loader2 className="size-5 animate-spin" />در حال دریافت آگهی‌ها...</div></TableCell></TableRow>
                     )}
-                    {!isLoadingListings && galleryVehicles.length === 0 && (
-                      <TableRow><TableCell colSpan={6}><div className="py-8 text-center text-sm text-muted-foreground">هنوز خودرویی ثبت نشده است.</div></TableCell></TableRow>
+                    {!isLoadingListings && !listingsError && galleryVehicles.length === 0 && (
+                      <TableRow><TableCell colSpan={6}><div className="py-8 text-center text-sm text-muted-foreground">{listingQuery.q || listingQuery.status ? 'آگهی مطابق فیلترها پیدا نشد.' : 'هنوز خودرویی ثبت نشده است.'}</div></TableCell></TableRow>
                     )}
                     {galleryVehicles.map((v) => {
                       const status = statusMap[v.status];
@@ -243,7 +303,7 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
                           <TableCell>
                             <div>
                               <button className="font-medium text-sm line-clamp-1 hover:text-gold-dark" onClick={() => navigateTo('vehicle-details', { vehicleId: v.id })}>{v.brand_name} {v.model_name}</button>
-                              <p className="text-xs text-muted-foreground mt-0.5">{v.trim_name || toPersianNumber(v.production_year)}</p>
+                              <p className="text-xs text-muted-foreground mt-0.5">{v.trim_name || toPersianNumber(v.production_year)} · {v.city}</p>
                             </div>
                           </TableCell>
                           <TableCell>
@@ -275,7 +335,9 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
                               >
                                 <Pencil className="size-4" />
                               </Button>
-                              <Button variant="ghost" size="icon" className="size-8 text-danger" disabled={deletingId === v.id} onClick={() => void handleDelete(v)}>
+                              <GalleryBoostButton id={v.id} publishedAt={isAgencyAccount ? null : v.published_at} active={v.status === 'active'} />
+                              {isAgencyAccount && <GalleryBoostButton action="pin" id={v.id} publishedAt={v.published_at} active={v.status === 'active'} />}
+                              <Button variant="ghost" size="icon" className="size-8 text-danger" aria-label={`حذف آگهی ${v.brand_name} ${v.model_name}`} disabled={deletingId !== null || isLoadingListings} onClick={() => void handleDelete(v)}>
                                 {deletingId === v.id ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                               </Button>
                             </div>
@@ -287,13 +349,11 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
                 </Table>
               </CardContent>
             </Card>
-            {listingCount > 25 && (
-              <div className="mt-4 flex items-center justify-center gap-3">
-                <Button variant="outline" disabled={listingPage === 1 || isLoadingListings} onClick={() => setListingPage((page) => Math.max(1, page - 1))}>صفحه قبل</Button>
-                <span className="text-sm text-muted-foreground">صفحه {toPersianNumber(listingPage)} از {toPersianNumber(Math.ceil(listingCount / 25))}</span>
-                <Button variant="outline" disabled={listingPage >= Math.ceil(listingCount / 25) || isLoadingListings} onClick={() => setListingPage((page) => page + 1)}>صفحه بعد</Button>
-              </div>
-            )}
+            <nav aria-label="صفحه‌بندی آگهی‌های مجموعه" className="mt-4 flex flex-wrap items-center justify-center gap-3">
+              <Button variant="outline" disabled={listingQuery.page === 1 || isLoadingListings || deletingId !== null} onClick={() => changeListingQuery({ page: listingQuery.page - 1 })}>صفحه قبل</Button>
+              <span className="text-sm text-muted-foreground">صفحه {toPersianNumber(listingQuery.page)}{!isLoadingListings && !listingsError && listingCount > 0 ? ` از ${toPersianNumber(Math.ceil(listingCount / 25))}` : ''}</span>
+              <Button variant="outline" disabled={!listingHasNext || isLoadingListings || !!listingsError || deletingId !== null} onClick={() => changeListingQuery({ page: listingQuery.page + 1 })}>صفحه بعد</Button>
+            </nav>
             {listingsError && <div role="alert" className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"><span>{listingsError}</span><Button size="sm" variant="outline" onClick={() => setListRevision((value) => value + 1)}>تلاش دوباره</Button></div>}
           </TabsContent>
 
@@ -336,7 +396,7 @@ export function GalleryDashboardPage({ expectedKind }: { expectedKind?: 'gallery
 
           {/* Stats Tab */}
           <TabsContent value="stats" className="mt-6">
-            {!businessDashboard && <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">آمار کسب‌وکار دریافت نشد؛ عدد پیش‌فرض نمایش داده نمی‌شود.</p>}
+            {isAgencyAccount && <AgencyInsightsPanel />}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[
                 { label: 'کل بازدید آگهی‌ها', value: businessDashboard ? toPersianNumber(businessDashboard.stats.total_views) : '—' },

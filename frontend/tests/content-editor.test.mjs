@@ -10,12 +10,32 @@ function load(file, dependencies = {}) {
   const code = ts.transpileModule(source, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
   } }).outputText;
-  vm.runInNewContext(code, { exports, FormData, File, window: dependencies.window,
+  vm.runInNewContext(code, { exports, FormData, File, window: dependencies.window, Date: dependencies.Date || Date,
     require: (name) => dependencies[name] || {},
   });
   return exports;
 }
 const { prepareContentForm } = load('content-editor-form.ts');
+
+test('scheduled CMS forms carry only the explicit publication intent and timestamp', () => {
+  const fields = { publication_state: { type: 'choice' }, published_at: { type: 'datetime' }, is_published: { type: 'boolean' }, is_archived: { type: 'boolean' } };
+  const form = new FormData();
+  form.set('publication_state', 'scheduled'); form.set('published_at', '2030-01-02T03:04:00Z');
+  prepareContentForm(form, fields, true);
+  assert.equal(form.get('publication_state'), 'scheduled'); assert.equal(form.get('published_at'), '2030-01-02T03:04:00Z');
+  assert.equal(form.has('is_published'), false); assert.equal(form.has('is_archived'), false);
+  form.set('publication_state', 'archived'); prepareContentForm(form, fields, true);
+  assert.equal(form.has('published_at'), false); assert.equal(form.get('publication_state'), 'archived');
+});
+
+test('a scheduled banner shortens the browser configuration cache lifetime', async () => {
+  let now = 100000, calls = 0;
+  class Clock extends Date { static now() { return now; } }
+  const api = load('operations-api.ts', { Date: Clock, './api': { apiRequest: async () => ({ refresh_after: 2, banners: [{ id: ++calls }] }) } });
+  await api.getPublicConfiguration(); assert.equal(api.peekPublicConfiguration().banners[0].id, 1);
+  now += 2001; assert.equal(api.peekPublicConfiguration(), null);
+  await api.getPublicConfiguration(); assert.equal(calls, 2); assert.equal(api.peekPublicConfiguration().banners[0].id, 2);
+});
 
 test('a mounted consumer can read the resolved public configuration without flashing a default banner', async () => {
   const result = { banners: [{ id: 3, title: 'Saved slide' }] };

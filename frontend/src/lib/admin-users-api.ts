@@ -1,4 +1,4 @@
-import { API_BASE_URL, apiRequest } from '@/lib/api';
+import { API_BASE_URL, apiRequest, getAuthSessionVersion } from '@/lib/api';
 import type { UserRole } from '@/lib/account-api';
 
 export interface AdminUser {
@@ -67,6 +67,24 @@ export interface AdminUserDetail extends AdminUser {
   business_description: string;
   business_profile: AdminUserBusiness | null;
 }
+
+export interface AdminUserAccess {
+  user: AdminUser;
+  can_manage: boolean;
+  reason: string;
+  version: string;
+  roles: { value: UserRole; label: string }[];
+}
+
+async function userAccess(id: number, options: { signal?: AbortSignal; method?: string; body?: string } = {}) {
+  const session = getAuthSessionVersion();
+  const data = await apiRequest<AdminUserAccess>(`/auth/admin/users/${id}/access/`, { authenticated: true, cache: 'no-store', ...options });
+  if (session !== getAuthSessionVersion()) throw new Error('حساب کاربری تغییر کرده است.');
+  if (!data || data.user?.id !== id || !Array.isArray(data.roles) || typeof data.can_manage !== 'boolean' || !/^[a-f0-9]{64}$/.test(data.version)) throw new Error('اطلاعات مدیریت دسترسی معتبر نیست. وضعیت تازه را دریافت کنید.');
+  return data;
+}
+export const fetchAdminUserAccess = (id: number, signal: AbortSignal) => userAccess(id, { signal });
+export const changeAdminUserAccess = (id: number, change: { version: string; admin_note: string; role?: UserRole; is_active?: boolean }) => userAccess(id, { method: 'PATCH', body: JSON.stringify(change) });
 
 export async function fetchAdminUserDetail(
   id: number,

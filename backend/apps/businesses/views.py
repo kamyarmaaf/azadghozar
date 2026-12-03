@@ -1,4 +1,6 @@
 from datetime import timedelta
+from apps.accounts.models import User
+from apps.accounts.search_utils import normalize_search, text_query
 
 from django.db import IntegrityError, transaction
 from django.db.models import (
@@ -138,11 +140,12 @@ class PublicBusinessListingView(generics.ListAPIView):
             listing_id=OuterRef("pk")
         ).order_by("sort_order", "id")
         return VehicleListing.objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
             business=business,
             status=VehicleListing.Status.ACTIVE,
         ).annotate(
             cover_image_path=Subquery(first_image.values("file")[:1])
-        ).order_by("-created_at", "-id")
+        ).order_by('-created_at', '-id')
 
 
 class MyBusinessView(APIView):
@@ -246,7 +249,13 @@ class BusinessMemberListCreateView(generics.ListCreateAPIView):
         return accessible_business(self.request.user, manage_members=True)
 
     def get_queryset(self):
-        return self.get_business().memberships.select_related("user").order_by(
+        queryset = self.get_business().memberships.select_related("user")
+        query = self.request.query_params.get('q', '').strip()
+        if len(query) > 100:
+            raise ValidationError({'q': 'عبارت جست‌وجو نباید بیش از ۱۰۰ نویسه باشد.'})
+        if query:
+            queryset = queryset.filter(text_query(['user__first_name', 'user__last_name', 'user__username', 'user__phone_number'], normalize_search(query)))
+        return queryset.order_by(
             "-created_at", "-id"
         )
 
@@ -428,7 +437,7 @@ class AdminSubscriptionReviewView(APIView):
         serializer = SubscriptionReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         subscription = get_object_or_404(
-            BusinessSubscription.objects.select_for_update().select_related(
+            BusinessSubscription.objects.select_for_update(of=('self',)).select_related(
                 "business__owner"
             ),
             pk=pk,
@@ -436,6 +445,8 @@ class AdminSubscriptionReviewView(APIView):
         action = serializer.validated_data["action"]
         now = timezone.now()
         if action == "approve":
+            User.objects.select_for_update().get(pk=subscription.business.owner_id)
+            subscription.business = BusinessProfile.objects.select_for_update().get(pk=subscription.business_id)
             if (
                 subscription.status
                 != BusinessSubscription.Status.PENDING
@@ -456,6 +467,21 @@ class AdminSubscriptionReviewView(APIView):
                     }
                 )
             subscription.status = BusinessSubscription.Status.ACTIVE
+            if subscription.business.kind == 'gallery' and subscription.plan.startswith('agency_'):
+                from .models import GalleryPlan
+                if GalleryPlan.objects.filter(business=subscription.business, ends_at__gt=now, starts_at__lte=now).exists():
+                    raise ValidationError({'detail': 'تغییر به نمایندگی تا پایان اشتراک فعلی ممکن نیست.'})
+                business = BusinessProfile.objects.select_for_update().get(pk=subscription.business_id)
+                business.kind = 'agency'
+                business.verification_status = BusinessProfile.VerificationStatus.PENDING
+                business.verified_at = None
+                business.verification_note = 'درخواست نمایندگی پذیرفته شد؛ مدارک ویژه نمایندگی باید تکمیل و توسط مدیر تأیید شوند.'
+                business.save(update_fields=['kind', 'verification_status', 'verified_at', 'verification_note', 'updated_at'])
+                owner = business.owner
+                owner.role = 'agency'
+                owner.save(update_fields=['role'])
+                from apps.operations.models import Notification
+                Notification.objects.create(user=owner, title='درخواست نمایندگی پذیرفته شد', body=business.verification_note)
             subscription.starts_at = now
             duration = 365 if subscription.plan.endswith("yearly") else 30
             subscription.ends_at = now + timedelta(days=duration)

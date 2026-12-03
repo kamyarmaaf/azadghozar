@@ -89,7 +89,9 @@ def test_sitemaps_are_bounded_and_index_exposes_every_page(site, monkeypatch):
 def test_robots_advertises_public_sitemap_without_blocking_noindex_content(site):
     body = site.get('/robots.txt').content.decode()
     assert 'Sitemap: https://cars.example/sitemap.xml' in body
-    assert 'Disallow: /dashboard/' in body and 'Disallow: /api/' in body
+    assert 'Disallow: /api/' in body and 'Disallow: /admin/' in body
+    for path in ('/dashboard', '/wallet', '/login', '/newsletter', '/smart-id'):
+        assert f'Disallow: {path}' not in body
     assert 'Disallow: /magazine' not in body and 'Disallow: /videos' not in body
     assert 'Noindex:' not in body
     assert site.head('/robots.txt').status_code == 200

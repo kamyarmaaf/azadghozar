@@ -1,9 +1,12 @@
 from django.urls import path
 from apps.accounts.admin_users import AdminUserDetailView, AdminUserListView
+from apps.accounts.admin_user_access import AdminUserAccessView
 from apps.accounts.dashboard import DashboardSummaryView
-from rest_framework_simplejwt.views import (
-    TokenRefreshView,
-)
+from apps.accounts.admin_search import admin_search
+from apps.accounts import point_rewards
+from apps.accounts import privacy
+from apps.accounts.phone_change import StartPhoneChange, PhoneChangeDetail, SendPhoneChangeCode, VerifyPhoneChangeCode
+from apps.accounts.session_views import LogoutView, SessionTokenRefreshView
 
 from apps.accounts.views import (
     LoginRequestOTPView,
@@ -31,9 +34,26 @@ app_name = "accounts"
 
 
 urlpatterns = [
+    path('privacy/requests/', privacy.Requests.as_view()),
+    path('privacy/requests/<uuid:pk>/', privacy.Detail.as_view()),
+    path('privacy/requests/<uuid:pk>/send-otp/', privacy.SendCode.as_view()),
+    path('privacy/requests/<uuid:pk>/verify-otp/', privacy.VerifyCode.as_view()),
+    path('privacy/requests/<uuid:pk>/download/', privacy.Download.as_view()),
+    path('admin/privacy/requests/', privacy.AdminRequests.as_view()),
+    path('admin/privacy/requests/<uuid:pk>/', privacy.AdminDetail.as_view()),
+    path('phone-change/', StartPhoneChange.as_view(), name='phone-change-start'),
+    path('phone-change/<uuid:pk>/', PhoneChangeDetail.as_view(), name='phone-change-detail'),
+    path('phone-change/<uuid:pk>/send-otp/', SendPhoneChangeCode.as_view(), name='phone-change-send'),
+    path('phone-change/<uuid:pk>/verify-otp/', VerifyPhoneChangeCode.as_view(), name='phone-change-verify'),
+    path('referrals/rewards/', point_rewards.rewards, name='point-rewards'),
+    path('referrals/rewards/redeem/', point_rewards.redeem, name='point-redeem'),
+    path('referrals/rewards/history/', point_rewards.redemptions, name='point-redemptions'),
+    path('referrals/rewards/targets/', point_rewards.targets, name='point-boost-targets'),
+    path('admin/search/', admin_search, name='admin-search'),
     path("dashboard/summary/", DashboardSummaryView.as_view(), name="dashboard-summary"),
     path("admin/users/", AdminUserListView.as_view(), name="admin-users"),
     path("admin/users/<int:pk>/", AdminUserDetailView.as_view(), name="admin-user-detail"),
+    path("admin/users/<int:pk>/access/", AdminUserAccessView.as_view(), name="admin-user-access"),
     path(
         "roles/",
         RoleChoicesView.as_view(),
@@ -81,9 +101,10 @@ urlpatterns = [
     ),
     path(
         "token/refresh/",
-        TokenRefreshView.as_view(),
+        SessionTokenRefreshView.as_view(),
         name="token-refresh",
     ),
+    path('logout/', LogoutView.as_view(), name='logout'),
     path(
         "me/",
         MeView.as_view(),

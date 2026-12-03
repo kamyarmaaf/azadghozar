@@ -1,4 +1,6 @@
 'use client';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+
 
 import { useEffect, useState } from 'react';
 import { Flame, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
@@ -30,8 +32,6 @@ import {
   type PublicListingSummary,
 } from '@/lib/listing-api';
 import { toPersianNumber } from '@/lib/utils';
-import { useAuth } from '@/stores/auth';
-import { useFavorites } from '@/stores/favorites';
 import { useNavigation } from '@/stores/navigation';
 
 interface ListingCampaignPageProps {
@@ -42,10 +42,8 @@ const CAMPAIGN_PAGE_SIZE = 24;
 
 export function ListingCampaignPage({ kind }: ListingCampaignPageProps) {
   const navigateTo = useNavigation((state) => state.navigateTo);
-  const isAuthenticated = useAuth((state) => state.isAuthenticated);
-  const hasHydrated = useAuth((state) => state._hasHydrated);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses(listings.map(item => item.id));
   const [total, setTotal] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const { brands, bodyTypes, loading: catalogLoading, error: catalogError, reload: reloadCatalog } = useCatalogOptions();
@@ -58,11 +56,6 @@ export function ListingCampaignPage({ kind }: ListingCampaignPageProps) {
   const [reloadVersion, setReloadVersion] = useState(0);
   const isInstant = kind === 'instant';
 
-  useEffect(() => {
-    if (hasHydrated && isAuthenticated) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [hasHydrated, isAuthenticated, loadFavorites]);
 
   useEffect(() => {
     let cancelled = false;

@@ -1,6 +1,7 @@
 import { apiRequest, getAccessToken } from './api';
 export interface Page<T> { results: T[]; count: number; next: string | null; previous?: string | null }
 export interface PublicConfiguration {
+  refresh_after?: number;
   settings: {
     site_name: string;
     support_phone: string;
@@ -12,17 +13,20 @@ export interface PublicConfiguration {
     profile_completion_points: number;
     auction_purchase_points: number;
     auction_sale_points: number;
+    point_boost_cost: number;
+    point_listing_credit_cost: number;
   };
   banners: { id: number; title: string; image_alt?: string; image: string | null; video?: string | null; target_path: string }[];
   stats: { active_listings: number; verified_businesses: number };
 }
 let publicRequest: Promise<PublicConfiguration> | null = null;
 let publicRequestAt = 0;
+let publicRequestExpiresAt = 0;
 let publicSnapshot: PublicConfiguration | null = null;
 const configurationListeners = new Set<() => void>();
 const configurationStorageKey = 'azadgozar-public-configuration-revision';
 function resetPublicConfiguration() {
-  publicRequest = null; publicRequestAt = 0; publicSnapshot = null;
+  publicRequest = null; publicRequestAt = 0; publicRequestExpiresAt = 0; publicSnapshot = null;
   configurationListeners.forEach((listener) => listener());
 }
 function onConfigurationStorage(event: StorageEvent) {
@@ -37,10 +41,15 @@ export function subscribePublicConfiguration(listener: () => void) {
   };
 }
 export function getPublicConfiguration() {
-  if (!publicRequest || Date.now() - publicRequestAt > 30_000) {
+  if (!publicRequest || Date.now() >= publicRequestExpiresAt) {
     publicRequestAt = Date.now();
-    const pending = apiRequest<PublicConfiguration>('/operations/public/').then(data => {
-      if (publicRequest === pending) publicSnapshot = data;
+    publicRequestExpiresAt = publicRequestAt + 30_000;
+    const pending = apiRequest<PublicConfiguration>('/operations/public/', { cache: 'no-cache' }).then(data => {
+      if (publicRequest === pending) {
+        publicSnapshot = data;
+        const lifetime = typeof data.refresh_after === 'number' && Number.isFinite(data.refresh_after) ? Math.max(0, Math.min(30, data.refresh_after)) : 30;
+        publicRequestExpiresAt = Math.min(publicRequestAt + 30_000, Date.now() + lifetime * 1000);
+      }
       return data;
     }).catch(error => {
       if (publicRequest === pending) publicRequest = null;
@@ -51,7 +60,7 @@ export function getPublicConfiguration() {
   return publicRequest;
 }
 export function peekPublicConfiguration() {
-  return Date.now() - publicRequestAt <= 30_000 ? publicSnapshot : null;
+  return Date.now() < publicRequestExpiresAt ? publicSnapshot : null;
 }
 export function recordContact(id: number) {
   if (!getAccessToken()) return Promise.resolve();

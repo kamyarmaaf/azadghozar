@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -23,10 +24,14 @@ export function NotificationDetailsDialog({ notice, onClose }: { notice: Notice;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
+  if (useInputsChanged([notice.id, revision])) {
+      setLoading(true);
+      setError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    setError('');
+
+
     void operations<NoticeDetails>(`notifications/${notice.id}/`, { signal: controller.signal })
       .then((result) => { if (!controller.signal.aborted) setDetails(result); })
       .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'جزئیات اعلان دریافت نشد.'); })

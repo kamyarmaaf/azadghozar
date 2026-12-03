@@ -21,11 +21,19 @@ logger = logging.getLogger(__name__)
 SIGNUP_PURPOSE = "signup"
 LOGIN_PURPOSE = "login"
 PASSWORD_RESET_PURPOSE = "password_reset"  # nosec B105
+SERVICE_REPORT_PURPOSE = "service_report"
+PHONE_CHANGE_CURRENT_PURPOSE = "phone_change_current"
+PHONE_CHANGE_NEW_PURPOSE = "phone_change_new"
+PRIVACY_REQUEST_PURPOSE = "privacy_request"
 
 SUPPORTED_PURPOSES = {
     SIGNUP_PURPOSE,
     LOGIN_PURPOSE,
     PASSWORD_RESET_PURPOSE,
+    SERVICE_REPORT_PURPOSE,
+    PHONE_CHANGE_CURRENT_PURPOSE,
+    PHONE_CHANGE_NEW_PURPOSE,
+    PRIVACY_REQUEST_PURPOSE,
 }
 
 DIGIT_TRANSLATION_TABLE = str.maketrans(
@@ -386,6 +394,7 @@ def verify_otp(
     phone_number: str,
     purpose: str,
     code: str,
+    expected_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     payload_key = _payload_key(purpose, phone_number)
     cached_payload = _safe_cache_get(payload_key)
@@ -393,6 +402,7 @@ def verify_otp(
     error: dict[str, Any] | None = None
     metadata: dict[str, Any] = {}
     active_challenge: OtpChallenge | None = None
+    binding_mismatch = False
 
     with transaction.atomic():
         challenge = (
@@ -403,6 +413,11 @@ def verify_otp(
         now = timezone.now()
 
         if challenge is None or challenge.consumed_at is not None:
+            error = {"otp": "OTP is invalid or has expired."}
+        elif expected_metadata is not None and (not isinstance(challenge.metadata, dict) or any(challenge.metadata.get(key) != value for key, value in expected_metadata.items())):
+            # Another account/session must neither consume nor burn attempts on
+            # the owner's code, even when it knows the phone number and digits.
+            binding_mismatch = True
             error = {"otp": "OTP is invalid or has expired."}
         elif challenge.expires_at <= now:
             challenge.consumed_at = now
@@ -464,6 +479,8 @@ def verify_otp(
                 )
 
     if error is not None:
+        if binding_mismatch:
+            raise ValidationError(cast(Any, error))
         if active_challenge is None:
             _safe_cache_delete(payload_key)
         else:

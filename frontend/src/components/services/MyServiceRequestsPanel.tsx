@@ -1,4 +1,5 @@
 'use client';
+import { ReportAttachments } from './ReportAttachments';
 
 import { useCallback, useState } from 'react';
 import { ClipboardCheck, Loader2 } from 'lucide-react';
@@ -55,6 +56,7 @@ export function MyServiceRequestsPanel() {
               {item.scheduled_for && <p className="text-sm mt-2">نوبت هماهنگ‌شده: {new Date(item.scheduled_for).toLocaleString('fa-IR')}</p>}
               {item.admin_note && <p className="text-sm mt-2 whitespace-pre-wrap">توضیح پشتیبانی: {item.admin_note}</p>}
               {item.expert_note && <p className="text-sm mt-2 whitespace-pre-wrap">گزارش کارشناس: {item.expert_note}</p>}
+              <ReportAttachments requestId={item.id} files={item.report_attachments} />
               {item.assigned_expert_name && <p className="text-xs text-muted-foreground mt-1">کارشناس: {item.assigned_expert_name}</p>}
             </div>
             <p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat('fa-IR').format(new Date(item.created_at))}</p>

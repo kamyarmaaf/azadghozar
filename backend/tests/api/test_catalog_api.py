@@ -377,11 +377,13 @@ def test_listing_filters_mine_and_staff_can_moderate(
     buyer_user.role = User.Role.SELLER
     buyer_user.save(update_fields=["role"])
     api_client.force_authenticate(user=buyer_user)
+    assert api_client.post('/api/v1/catalog/listing-plan/').status_code == 200
     create_response = api_client.post(
         reverse("catalog:vehicle-listing-list"),
         listing_payload(),
         format="multipart",
     )
+    assert create_response.status_code == 201, create_response.data
     listing_id = create_response.data["id"]
 
     mine_response = api_client.get(
@@ -601,7 +603,7 @@ def test_admin_pending_queue_is_staff_only_count_free_and_bounded(
     assert first.data["results"][0]["cover_image"].endswith("cover.webp")
     assert set(first.data["results"][0]) == {
         "id", "owner_name", "brand_name", "model_name", "trim_name",
-        "production_year", "price", "created_at", "cover_image",
+        "production_year", "price", "created_at", "cover_image", "requested_instant_sale", "custom_title",
     }
 
     with django_assert_num_queries(1):
@@ -689,11 +691,13 @@ def test_owner_can_edit_listing_and_replace_one_image(
     buyer_user.role = User.Role.SELLER
     buyer_user.save(update_fields=["role"])
     api_client.force_authenticate(user=buyer_user)
+    assert api_client.post('/api/v1/catalog/listing-plan/').status_code == 200
     create_response = api_client.post(
         reverse("catalog:vehicle-listing-list"),
         listing_payload(),
         format="multipart",
     )
+    assert create_response.status_code == 201, create_response.data
     listing = VehicleListing.objects.get(pk=create_response.data["id"])
     listing.status = VehicleListing.Status.ACTIVE
     listing.published_at = timezone.now()
@@ -947,8 +951,8 @@ def test_public_listing_summary_has_bounded_payload_and_queries(
             mime_type="image/webp",
         )
 
-    # Count + selected page + covers for that page only; no per-row queries.
-    with django_assert_num_queries(3):
+    # Total count + pinned count + page + its covers; no per-row queries.
+    with django_assert_num_queries(4):
         response = api_client.get(
             reverse("catalog:vehicle-listing-list"),
             {"summary": "true", "page_size": 5},
@@ -1152,10 +1156,11 @@ def test_listing_submission_retry_reuses_saved_listing(api_client, buyer_user, s
     buyer_user.role = User.Role.SELLER
     buyer_user.save(update_fields=["role"])
     api_client.force_authenticate(buyer_user)
+    assert api_client.post('/api/v1/catalog/listing-plan/').status_code == 200
     url = reverse("catalog:vehicle-listing-list")
     key = str(uuid4())
     first = api_client.post(url, listing_payload(), format="multipart", HTTP_IDEMPOTENCY_KEY=key)
-    assert first.status_code == 201
+    assert first.status_code == 201, first.data
     retry = api_client.post(url, listing_payload(), format="multipart", HTTP_IDEMPOTENCY_KEY=key)
     assert retry.status_code == 200
     assert retry.data["id"] == first.data["id"]
@@ -1171,7 +1176,9 @@ def test_rejected_listing_reorders_clears_fields_and_replaces_all_images(api_cli
     buyer_user.role = User.Role.SELLER
     buyer_user.save(update_fields=["role"])
     api_client.force_authenticate(buyer_user)
+    assert api_client.post('/api/v1/catalog/listing-plan/').status_code == 200
     created = api_client.post(reverse("catalog:vehicle-listing-list"), listing_payload(), format="multipart")
+    assert created.status_code == 201, created.data
     listing = VehicleListing.objects.get(pk=created.data["id"])
     listing.status = "rejected"
     listing.rejection_reason = "Correct photos"
@@ -1248,6 +1255,9 @@ def test_inspection_filter_is_optional_and_composes_with_ranges(api_client, buye
     assert {row["id"] for row in response.data["results"]} == {checked.pk, plain.pk}
     filtered = api_client.get(url, {"is_inspected": "true", "mileage_max": 1500, "price_min": 200})
     assert [row["id"] for row in filtered.data["results"]] == [checked.pk]
+    unchecked = api_client.get(url, {"is_inspected": "false", "summary": "true", "page_size": 25})
+    assert unchecked.status_code == 200
+    assert [row['id'] for row in unchecked.data['results']] == [plain.pk]
 
 
 @pytest.mark.api
@@ -1329,7 +1339,7 @@ def test_summary_deep_pages_resolve_only_visible_covers(api_client, buyer_user, 
     assert response.status_code == 200
     assert len(response.data["results"]) == 20 and response.data["count"] == 65
     assert response.data["next"] and response.data["previous"]
-    assert len(queries) == 3  # Count, visible records, visible covers; independent of page depth.
+    assert len(queries) == 4  # Total count, pinned count, visible records, visible covers; bounded at any depth.
     offset_sql = next(item["sql"] for item in queries if "OFFSET 40" in item["sql"])
     assert "catalog_vehiclelistingimage" not in offset_sql
     row = next(item for item in response.data["results"] if item["id"] == visible.pk)

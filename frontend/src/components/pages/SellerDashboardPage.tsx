@@ -1,5 +1,8 @@
 'use client';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useDashboardSection } from '@/hooks/use-dashboard-section';
+import { PrivateGarage } from '@/components/smart-vehicle/PrivateGarage';
+import { SellerSubscriptionPanel } from '@/components/dashboard/SellerSubscriptionPanel';
 import { AnalyticsPanel, NotificationPanel } from '@/components/dashboard/ActivityPanels';
 
 import { useEffect, useState } from 'react';
@@ -29,7 +32,7 @@ import { ApiError } from '@/lib/api';
 import {
   Car, Eye, ArrowLeftRight, BarChart3, MessageSquare,
   Settings, Pencil, Trash2, Plus, TrendingUp, DollarSign, UserPlus, Loader2, RefreshCw,
-  CalendarDays, LayoutDashboard, Gavel, Warehouse,
+  CalendarDays, LayoutDashboard, Gavel, Warehouse, CreditCard,
 } from 'lucide-react';
 import { ReferralTab } from '@/components/dashboard/ReferralTab';
 import { ProfileSettingsForm } from '@/components/dashboard/ProfileSettingsForm';
@@ -62,25 +65,38 @@ export function SellerDashboardPage() {
   const [listingCount, setListingCount] = useState(0);
   const [summary, setSummary] = useState<ManagedListingSummary | null>(null);
   const [summaryError, setSummaryError] = useState('');
+  const [summaryRevision, setSummaryRevision] = useState(0);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  if (useInputsChanged([revision, summaryRevision, activeTab])) {
+    if (['dashboard', 'listings', 'stats'].includes(activeTab)) {
+      setSummary(null);
+      setSummaryError('');
+    }
+  }
   useEffect(() => {
     if (!['dashboard', 'listings', 'stats'].includes(activeTab)) return;
     const controller = new AbortController();
-    setSummaryError('');
+
     void fetchManagedListingSummary(controller.signal).then(data => {
       if (!controller.signal.aborted) setSummary(data);
     }).catch(error => {
       if (!controller.signal.aborted) setSummaryError(error instanceof Error ? error.message : 'دریافت آمار انجام نشد.');
     });
     return () => controller.abort();
-  }, [revision, activeTab]);
+  }, [revision, summaryRevision, activeTab]);
 
+  if (useInputsChanged([activeTab, revision, recentRevision])) {
+      if (!(activeTab !== 'dashboard')) {
+          setRecentListings(null);
+          setRecentError('');
+      }
+  }
   useEffect(() => {
     if (activeTab !== 'dashboard') return;
     const controller = new AbortController();
-    setRecentListings(null);
-    setRecentError('');
+
+
     void fetchVehicleListings({
       mine: true, authenticated: true, page: 1, pageSize: 5, ordering: 'newest', signal: controller.signal,
     }).then((response) => {
@@ -91,11 +107,17 @@ export function SellerDashboardPage() {
     return () => controller.abort();
   }, [activeTab, revision, recentRevision]);
 
+  if (useInputsChanged([activeTab, query, revision])) {
+      if (!(activeTab !== 'listings')) {
+          setIsLoadingListings(true);
+          setListingsError('');
+      }
+  }
   useEffect(() => {
     if (activeTab !== 'listings') return;
     const controller = new AbortController();
-    setIsLoadingListings(true);
-    setListingsError('');
+
+
     const timer = window.setTimeout(() => {
       void fetchVehicleListings({
         mine: true, authenticated: true, pageSize: 20, page: query.page,
@@ -160,6 +182,7 @@ export function SellerDashboardPage() {
     { value: 'auctions', label: 'مزایده‌های من', icon: Gavel },
     { value: 'smart-garage', label: 'شناسنامه هوشمند و گاراژ من', icon: Warehouse },
     { value: 'listings', label: 'آگهی‌های من', icon: Car },
+    { value: 'subscription', label: 'اشتراک و سهمیهٔ من', icon: CreditCard },
     { value: 'visits', label: 'درخواست‌های بازدید', icon: CalendarDays },
     { value: 'inspections', label: 'درخواست‌های خدمات', icon: BarChart3 },
     { value: 'stats', label: 'آمار محدود', icon: TrendingUp },
@@ -210,7 +233,10 @@ export function SellerDashboardPage() {
           </Button></div>
         </div>
 
-        {summaryError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-red-700"><span>{summaryError}</span><Button variant="outline" size="sm" onClick={() => setRevision(value => value + 1)}>دریافت دوباره آمار</Button></div>}
+        {['dashboard', 'listings', 'stats'].includes(activeTab) && <>
+          {summaryError && <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-red-700"><span>{summaryError}</span><Button type="button" variant="outline" size="sm" onClick={() => setSummaryRevision(value => value + 1)}>تلاش دوباره برای دریافت آمار</Button></div>}
+          {!summary && !summaryError && <p role="status" className="mb-4 text-sm text-muted-foreground">در حال دریافت آمار آگهی‌ها…</p>}
+        </>}
       </>}>
           <TabsContent value="dashboard">
             {summaryCards}
@@ -237,11 +263,7 @@ export function SellerDashboardPage() {
             </Card>
           </TabsContent>
           <TabsContent value="smart-garage" className="mt-6">
-            <Card><CardContent className="space-y-3 p-5">
-              <h2 className="font-bold">شناسنامه هوشمند و گاراژ من</h2>
-              <p className="text-sm text-muted-foreground">فرم شناسنامه قابل مشاهده است. ذخیره‌سازی خودرو و مدارک به‌زودی فعال می‌شود.</p>
-              <Button variant="outline" onClick={() => navigateTo('smart-id')}>مشاهده پیش‌نمایش</Button>
-            </CardContent></Card>
+            <PrivateGarage />
           </TabsContent>
           <TabsContent value="listings" className="mt-6">
             {summaryCards}
@@ -372,6 +394,7 @@ export function SellerDashboardPage() {
             </div>
           </TabsContent>
 
+          <TabsContent value="subscription"><SellerSubscriptionPanel key={currentUser?.id} /></TabsContent>
           {/* Messages Tab */}
           <TabsContent value="messages" className="mt-6">
             <ListingConversationsPanel />

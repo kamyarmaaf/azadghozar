@@ -20,6 +20,7 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings_production
     volumes:
       - media_data:/app/media
+      - private_media_data:/app/private-media
       - static_data:/app/staticfiles
     expose: ["8000"]
     healthcheck:
@@ -104,5 +105,6 @@ services:
     logging: *logs
 
 volumes:
+  private_media_data:
   media_data:
   static_data:

@@ -10,7 +10,7 @@ import { useNavigation } from '@/stores/navigation';
 import type { PublicListingSummary } from '@/lib/listing-api';
 import styles from './premium-home.module.css';
 import { useCatalogOptions } from '@/hooks/use-catalog-options';
-import { bodyTypeImages } from '@/lib/mock-data';
+import { bodyTypeImages } from '@/lib/body-type-images';
 import { auctionMoney, listAuctions, type AuctionSummary } from '@/lib/auction-api';
 import { resolveMediaUrl } from '@/lib/api';
 import { toPersianNumber } from '@/lib/utils';

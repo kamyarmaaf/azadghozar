@@ -6,3 +6,6 @@ class ServiceRequestsConfig(AppConfig):
     name = "apps.service_requests"
     verbose_name = "درخواست‌های خدمات"
 
+    def ready(self):
+        from . import signals  # noqa: F401
+

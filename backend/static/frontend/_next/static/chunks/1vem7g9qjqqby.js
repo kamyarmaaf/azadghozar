@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,52068,i=>{"use strict";var t=i.i(18050),e=i.i(82);i.s(["VideoDetailPage",0,function(){return(0,t.jsx)(e.ContentDetailPage,{kind:"videos"})}])},12158,function(i){i.n(i.i(52068))}]);

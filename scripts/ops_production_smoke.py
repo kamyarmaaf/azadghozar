@@ -9,7 +9,7 @@ import django
 django.setup()
 from django.db import connection
 from apps.accounts.models import User
-from rest_framework_simplejwt.tokens import AccessToken
+from apps.accounts.tokens import AccessToken
 assert connection.settings_dict["NAME"] == "karvo_test_db"
 assert os.getuid() == 10001
 server = subprocess.Popen(["daphne", "-b", "127.0.0.1", "-p", "8000", "--access-log", "/dev/null", "config.asgi:application"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

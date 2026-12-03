@@ -58,6 +58,22 @@ export function getRefreshToken(): string | null {
 let authSessionVersion = 0;
 export function getAuthSessionVersion(): string { return `${authSessionVersion}:${getRefreshToken() ?? ""}`; }
 
+// Storage events also invalidate a session that changed away and back while
+// this tab was waiting; comparing only the final token text misses that case.
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('storage', (event: StorageEvent) => {
+    if (event.storageArea === window.localStorage && (event.key === REFRESH_TOKEN_KEY || event.key === null)) {
+      authSessionVersion++;
+    }
+  });
+}
+
+function assertAuthSession(version: string | null): void {
+  if (version !== null && version !== getAuthSessionVersion()) {
+    throw new ApiError('حساب کاربری تغییر کرده است؛ پاسخ درخواست قبلی کنار گذاشته شد.', 409, null);
+  }
+}
+
 export function saveAuthTokens(tokens: AuthTokens): void {
   if (!storageAvailable()) return;
   if (getRefreshToken() !== tokens.refresh) authSessionVersion++;
@@ -104,7 +120,15 @@ async function readResponseBody(response: Response): Promise<unknown> {
 
 let refreshPromise: Promise<string> | null = null;
 
-async function refreshAccessToken(): Promise<string> {
+class RejectedRefreshError extends ApiError {
+  constructor(message: string, status: number, payload: unknown,
+    readonly rejectedSession: string, readonly clearedSession: string) {
+    super(message, status, payload);
+  }
+}
+
+async function refreshAccessToken(session: string): Promise<string> {
+  assertAuthSession(session);
   const refresh = getRefreshToken();
   if (!refresh) throw new Error("No refresh token is available.");
 
@@ -116,12 +140,16 @@ async function refreshAccessToken(): Promise<string> {
     signal,
     });
     return { response, payload: await readResponseBody(response) };
-  }, 20_000);
-  if (getRefreshToken() !== refresh) {
-    throw new ApiError("حساب کاربری تغییر کرده است؛ درخواست قبلی تکرار نشد.", 409, null);
-  }
+  }, 20_000).catch((error) => { assertAuthSession(session); throw error; });
+  assertAuthSession(session);
   if (!response.ok) {
-    if ([400, 401, 403].includes(response.status)) clearAuthTokens();
+    if ([400, 401, 403].includes(response.status)) {
+      clearAuthTokens();
+      throw new RejectedRefreshError(
+        firstErrorMessage(payload) || 'نشست شما منقضی شده است.', response.status, payload,
+        session, getAuthSessionVersion(),
+      );
+    }
     throw new ApiError(
       firstErrorMessage(payload) || "نشست شما منقضی شده است.",
       response.status,
@@ -134,12 +162,12 @@ async function refreshAccessToken(): Promise<string> {
   return access;
 }
 
-let refreshPromiseToken: string | null = null;
-async function getFreshAccessToken(): Promise<string> {
-  const token = getRefreshToken();
-  if (!refreshPromise || refreshPromiseToken !== token) {
-    refreshPromiseToken = token;
-    const pending = refreshAccessToken().finally(() => {
+let refreshPromiseSession: string | null = null;
+async function getFreshAccessToken(session = getAuthSessionVersion()): Promise<string> {
+  assertAuthSession(session);
+  if (!refreshPromise || refreshPromiseSession !== session) {
+    refreshPromiseSession = session;
+    const pending = refreshAccessToken(session).finally(() => {
       if (refreshPromise === pending) refreshPromise = null;
     });
     refreshPromise = pending;
@@ -169,12 +197,28 @@ export interface ApiRequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+interface RequestSession {
+  version: string;
+  refresh: string | null;
+  access: string | null;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: ApiRequestOptions = {},
   retryAfterRefresh = true,
 ): Promise<T> {
+  const session = options.authenticated ? {
+    version: getAuthSessionVersion(), refresh: getRefreshToken(), access: getAccessToken(),
+  } : null;
+  return requestWithSession<T>(path, options, retryAfterRefresh, session);
+}
+
+async function requestWithSession<T>(
+  path: string, options: ApiRequestOptions, retryAfterRefresh: boolean, session: RequestSession | null,
+): Promise<T> {
   const { authenticated = false, headers, timeoutMs, ...requestOptions } = options;
+  assertAuthSession(session?.version ?? null);
   const requestHeaders = new Headers(headers);
   if (
     requestOptions.body &&
@@ -184,9 +228,8 @@ export async function apiRequest<T>(
     requestHeaders.set("Content-Type", "application/json");
   }
 
-  const sessionRefresh = authenticated ? getRefreshToken() : null;
-  const requestSession = authenticated ? getAuthSessionVersion() : null;
-  const access = authenticated ? getAccessToken() : null;
+  const requestSession = session?.version ?? null;
+  const access = session?.access;
   if (access) requestHeaders.set("Authorization", `Bearer ${access}`);
 
   const { response, payload } = await withRequestTimeout(async (signal) => {
@@ -196,33 +239,32 @@ export async function apiRequest<T>(
       signal,
     });
     return { response, payload: await readResponseBody(response) };
-  }, timeoutMs ?? (requestOptions.method && requestOptions.method !== 'GET' ? 120_000 : 20_000), requestOptions.signal);
+  }, timeoutMs ?? (requestOptions.method && requestOptions.method !== 'GET' ? 120_000 : 20_000), requestOptions.signal)
+    .catch((error) => { assertAuthSession(requestSession); throw error; });
 
-  if (authenticated && requestSession !== getAuthSessionVersion()) {
-    throw new ApiError("حساب کاربری تغییر کرده است؛ پاسخ درخواست قبلی کنار گذاشته شد.", 409, null);
-  }
+  assertAuthSession(requestSession);
 
-  if (response.status === 401 && authenticated && retryAfterRefresh) {
-    if (getRefreshToken() !== sessionRefresh) {
-      throw new ApiError("حساب کاربری تغییر کرده است؛ درخواست قبلی تکرار نشد.", 409, null);
-    }
-    try {
-      const freshAccess = await getFreshAccessToken();
-      if (getRefreshToken() !== sessionRefresh) {
-        throw new ApiError("حساب کاربری تغییر کرده است.", 409, null);
+  if (response.status === 401 && authenticated && retryAfterRefresh && session) {
+    if (session.refresh) {
+      try {
+        const freshAccess = await getFreshAccessToken(session.version);
+        assertAuthSession(session.version);
+        return requestWithSession<T>(path,
+          { ...requestOptions, headers: requestHeaders, authenticated: true, timeoutMs },
+          false, { ...session, access: freshAccess });
+      } catch (error) {
+        // A rejected refresh has already cleared precisely this session. Keep
+        // its normal 401 result so auth-store cleanup still works, including
+        // callers sharing that refresh; never clear a subsequent login.
+        const expiredHere = error instanceof RejectedRefreshError
+          && error.rejectedSession === session.version && error.clearedSession === getAuthSessionVersion();
+        if (!expiredHere) {
+          assertAuthSession(session.version);
+          throw error;
+        }
       }
-      requestHeaders.set("Authorization", `Bearer ${freshAccess}`);
-      return apiRequest<T>(
-        path,
-        { ...requestOptions, headers: requestHeaders, authenticated: false, timeoutMs },
-        false,
-      );
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) throw error;
-      if (!(error instanceof ApiError) || ![400, 401, 403].includes(error.status)) {
-        if (sessionRefresh) throw error;
-      }
-      if (getRefreshToken() === sessionRefresh) clearAuthTokens();
+    } else {
+      clearAuthTokens();
     }
   }
 

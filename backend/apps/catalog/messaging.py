@@ -113,7 +113,7 @@ class ListingConversationViewSet(GenericViewSet):
         existing = ListingConversation.objects.filter(listing=listing, buyer=request.user).first()
         if existing:
             return Response(self.get_serializer(self.get_queryset().get(pk=existing.pk)).data, status=status.HTTP_200_OK)
-        if listing.status != VehicleListing.Status.ACTIVE or listing.contact_preference == VehicleListing.ContactPreference.PHONE:
+        if listing.status != VehicleListing.Status.ACTIVE or (listing.expires_at and listing.expires_at <= timezone.now()) or listing.contact_preference == VehicleListing.ContactPreference.PHONE:
             raise ValidationError({"listing_id": "Messaging is not available for this listing."})
         with transaction.atomic():
             conversation, created = ListingConversation.objects.get_or_create(

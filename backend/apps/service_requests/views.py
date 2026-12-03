@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import User
 from apps.accounts.services.otp import normalize_phone_number
-from apps.businesses.models import BusinessMembership
+from apps.catalog.access import managed_listing_q
 from apps.catalog.models import VehicleListing
 from apps.service_requests.models import ListingVisitRequest, ServiceRequest
 from apps.service_requests.pagination import (
@@ -23,6 +23,7 @@ from apps.service_requests.pagination import (
     ServiceRequestCursorPagination,
 )
 from apps.service_requests.permissions import IsExpertOrAdmin
+from .expert_tools import search_missions
 from apps.service_requests.serializers import (
     AdminServiceRequestUpdateSerializer,
     ExpertOptionSerializer,
@@ -42,7 +43,7 @@ def service_request_queryset():
         "requester",
         "listing",
         "assigned_expert",
-    )
+    ).prefetch_related('report_attachments')
 
 
 class ServiceRequestCreateView(generics.CreateAPIView):
@@ -168,7 +169,7 @@ class ExpertServiceRequestListView(generics.ListAPIView):
         request_status = self.request.query_params.get("status")
         if request_status in ServiceRequest.Status.values:
             queryset = queryset.filter(status=request_status)
-        return queryset.order_by("-created_at", "-id")
+        return search_missions(queryset, self.request.query_params.get('q', '')).order_by("-created_at", "-id")
 
 
 class ExpertServiceRequestDetailView(generics.RetrieveUpdateAPIView):
@@ -221,16 +222,7 @@ class AdminExpertListView(generics.ListAPIView):
 
 
 def managed_listing_filter(user) -> Q:
-    managed_businesses = BusinessMembership.objects.filter(
-        user=user,
-        status=BusinessMembership.Status.ACTIVE,
-        can_manage_listings=True,
-    ).values("business_id")
-    return (
-        Q(listing__owner=user)
-        | Q(listing__business__owner=user)
-        | Q(listing__business_id__in=managed_businesses)
-    )
+    return managed_listing_q(user, prefix="listing__")
 
 
 def visit_request_queryset():

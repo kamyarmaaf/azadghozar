@@ -1,4 +1,6 @@
 from rest_framework import serializers
+from django.utils import timezone
+from apps.content.publication import PUBLICATION_CHOICES, publication_state
 from urllib.parse import urlsplit
 from apps.content.models import Article, EducationalVideo, FrequentlyAskedQuestion
 from apps.catalog.models import VehicleListing
@@ -36,30 +38,100 @@ class SeoEditorMixin:
         return value
 
 
-class ArticleEditor(SeoEditorMixin, UploadValidationMixin, serializers.ModelSerializer):
+class PublicationRepresentation:
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data['publication_state'] = publication_state(instance)
+        return data
+
+
+class PublicationEditor(PublicationRepresentation, serializers.ModelSerializer):
+    publication_state = serializers.ChoiceField(choices=PUBLICATION_CHOICES, required=False, write_only=True)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        state = attrs.pop('publication_state', None)
+        now = timezone.now()
+        date = attrs.get('published_at', getattr(self.instance, 'published_at', None))
+        if state is not None:
+            attrs['is_archived'] = state == 'archived'
+            attrs['is_published'] = state in ('published', 'scheduled')
+            if state == 'scheduled':
+                if date is None or date <= now:
+                    raise serializers.ValidationError({'published_at': 'برای انتشار زمان‌بندی‌شده، تاریخ و ساعت آینده را انتخاب کنید.'})
+                attrs['published_at'] = date
+            elif state == 'published':
+                # Ordinary edits preserve the original date of an already public item.
+                was_public = self.instance is not None and publication_state(self.instance, now) == 'published'
+                attrs['published_at'] = date if was_public and date is not None and date <= now else now
+        archived = attrs.get('is_archived', getattr(self.instance, 'is_archived', False))
+        if archived:
+            attrs['is_published'] = False
+        elif attrs.get('is_published', getattr(self.instance, 'is_published', False)) and attrs.get('published_at', getattr(self.instance, 'published_at', None)) is None:
+            attrs['published_at'] = now
+        return attrs
+
+
+PUBLICATION_FIELDS = ('is_published', 'is_archived', 'published_at', 'publication_state')
+
+
+class ArticleEditor(SeoEditorMixin, UploadValidationMixin, PublicationEditor):
     class Meta:
         model = Article
-        fields = ("id", "title", "slug", "summary", "content", "category", "author", "read_time", "cover_image", *SEO_FIELDS, "is_published", "sort_order")
+        fields = ("id", "title", "slug", "summary", "content", "category", "author", "read_time", "cover_image", *SEO_FIELDS, *PUBLICATION_FIELDS, "sort_order")
 
 
-class VideoEditor(SeoEditorMixin, UploadValidationMixin, serializers.ModelSerializer):
+class VideoEditor(SeoEditorMixin, UploadValidationMixin, PublicationEditor):
     class Meta:
         model = EducationalVideo
-        fields = ("id", "title", "slug", "description", "content", "category", "author", "duration", "thumbnail", "video", *SEO_FIELDS, "is_published", "sort_order")
+        fields = ("id", "title", "slug", "description", "content", "category", "author", "duration", "thumbnail", "video", *SEO_FIELDS, *PUBLICATION_FIELDS, "sort_order")
 
 
-class FAQEditor(serializers.ModelSerializer):
+class FAQEditor(PublicationEditor):
     class Meta:
         model = FrequentlyAskedQuestion
-        fields = ("id", "question", "answer", "category", "is_published", "sort_order")
+        fields = ("id", "question", "answer", "category", *PUBLICATION_FIELDS, "sort_order")
 
 
-class BannerEditor(UploadValidationMixin, serializers.ModelSerializer):
+class ArticleAdminList(PublicationRepresentation, serializers.ModelSerializer):
+    class Meta:
+        model = Article
+        fields = ('id', 'title', 'slug', 'category', 'author', 'is_published', 'is_archived', 'published_at', 'sort_order', 'robots_noindex')
+
+
+class VideoAdminList(PublicationRepresentation, serializers.ModelSerializer):
+    class Meta:
+        model = EducationalVideo
+        fields = ArticleAdminList.Meta.fields
+
+
+class FAQAdminList(PublicationRepresentation, serializers.ModelSerializer):
+    class Meta:
+        model = FrequentlyAskedQuestion
+        fields = ('id', 'question', 'category', 'is_published', 'is_archived', 'published_at', 'sort_order')
+
+
+class BannerAdminList(PublicationRepresentation, serializers.ModelSerializer):
+    has_image = serializers.SerializerMethodField()
+    has_video = serializers.SerializerMethodField()
+
+    def get_has_image(self, item):
+        return bool(item.image)
+
+    def get_has_video(self, item):
+        return bool(item.video)
+
+    class Meta:
+        model = HomepageBanner
+        fields = ('id', 'title', 'target_path', 'is_published', 'is_archived', 'published_at', 'sort_order', 'has_image', 'has_video')
+
+
+class BannerEditor(UploadValidationMixin, PublicationEditor):
     remove_video = serializers.BooleanField(write_only=True, required=False, default=False)
 
     class Meta:
         model = HomepageBanner
-        fields = ("id", "title", "image", "image_alt", "video", "remove_video", "target_path", "is_published", "sort_order")
+        fields = ("id", "title", "image", "image_alt", "video", "remove_video", "target_path", *PUBLICATION_FIELDS, "sort_order")
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -91,6 +163,7 @@ class SettingsSerializer(serializers.ModelSerializer):
         fields = (
             "site_name", "support_phone", "support_email", "announcement", "newsletter_enabled",
             "referral_inviter_points", "referral_invitee_points", "profile_completion_points",
+            "point_boost_cost", "point_listing_credit_cost",
             "auction_purchase_points", "auction_sale_points",
         )
 

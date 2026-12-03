@@ -1,9 +1,13 @@
 'use client';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
+import { OrganizationDirectory } from './OrganizationDirectory';
 import { useDashboardSection } from '@/hooks/use-dashboard-section';
+import { ReferralTab } from '@/components/dashboard/ReferralTab';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, Car, ClipboardList, FileText, LayoutDashboard, RefreshCw, BarChart3, MessageSquareText, ShieldCheck, ChevronLeft, Send, Clock3 } from 'lucide-react';
-import { operations, type Page } from '@/lib/operations-api';
+import { Building2, Car, ClipboardList, FileText, LayoutDashboard, RefreshCw, BarChart3, MessageSquareText, ShieldCheck, ChevronLeft, Send, Clock3, Settings } from 'lucide-react';
+import { operations } from '@/lib/operations-api';
+import { emptyCaseQuery, getCaseList, type CaseQuery, type CaseRecord as Case, type CaseStatus } from '@/lib/case-api';
 import { ApiError, getAuthSessionVersion } from '@/lib/api';
 import { normalizeAuthDigits } from '@/lib/auth-input';
 import { Button } from '@/components/ui/button';
@@ -16,8 +20,9 @@ import { RoleDashboard } from './RoleDashboard';
 import { TabsContent } from '@/components/ui/tabs';
 import { NotificationPanel } from './ActivityPanels';
 import { ContentManagementPanel } from './ContentManagementPanel';
+import { OrganizationReportsPanel } from './OrganizationReportsPanel';
+import { ProfileSettingsForm } from './ProfileSettingsForm';
 
-interface Case { id: number; subject: string; description: string; status: string; response: string; listing: number | null; created_at?: string; updated_at: string; requester_id?: number; requester_name?: string }
 const statuses: Record<string, string> = { new: 'جدید', reviewing: 'در حال بررسی', resolved: 'رسیدگی‌شده' };
 const caseColors: Record<string, string> = { new: 'border-sky-200 bg-sky-50 text-sky-800', reviewing: 'border-amber-200 bg-amber-50 text-amber-800', resolved: 'border-emerald-200 bg-emerald-50 text-emerald-800' };
 const caseDate = (value: string) => new Intl.DateTimeFormat('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
@@ -31,7 +36,8 @@ export function OrganizationCases({ reviewer = false, onReviewed }: { reviewer?:
 
 function CasesContent({ reviewer, onReviewed }: { reviewer: boolean; onReviewed?: () => void }) {
   const [items, setItems] = useState<Case[]>([]);
-  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState<CaseQuery>(emptyCaseQuery);
+  const page = query.page;
   const [count, setCount] = useState(0);
   const [next, setNext] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -41,25 +47,39 @@ function CasesContent({ reviewer, onReviewed }: { reviewer: boolean; onReviewed?
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const actionLock = useRef(false);
-  const session = useRef(getAuthSessionVersion()).current;
+  const alive = useRef(true);
+  const [source, setSource] = useState('');
+  const session = getAuthSessionVersion();
   const path = reviewer ? 'organization' : 'cases';
+  const sourceKey = JSON.stringify([query, revision]);
+  const fetching = loading || source !== sourceKey;
+  const visible = source === sourceKey ? items : [];
+  const filtered = Boolean(query.q.trim() || query.requester.trim() || query.status);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
+  if (useInputsChanged([reviewer, query, revision, session, page, sourceKey])) {
+      setLoading(true);
+      setNext(false);
+      setError('');
+      setItems([]);
+      setSource(sourceKey);
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setNext(false); setError('');
-    operations<Page<Case>>(`${path}/?page=${page}`, { signal: controller.signal }).then((data) => {
+
+    const timer = window.setTimeout(() => { void getCaseList(reviewer, query, controller.signal).then((data) => {
       if (controller.signal.aborted || session !== getAuthSessionVersion()) return;
       setItems(data.results); setCount(data.count); setNext(Boolean(data.next));
     }).catch((failure) => {
       if (controller.signal.aborted || session !== getAuthSessionVersion()) return;
       if (failure instanceof ApiError && failure.status === 404 && page > 1) {
-        setPage(page - 1);
+        setQuery(current => ({ ...current, page: Math.max(1, current.page - 1) }));
         return;
       }
       setError(failure instanceof Error ? failure.message : 'دریافت پرونده‌ها انجام نشد.');
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [path, page, revision, session]);
+    }).finally(() => { if (!controller.signal.aborted && session === getAuthSessionVersion()) setLoading(false); }); }, query.q.trim() || query.requester.trim() ? 300 : 0);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [reviewer, query, revision, session, page, sourceKey]);
 
   useEffect(() => {
     if (!error) return;
@@ -78,7 +98,7 @@ function CasesContent({ reviewer, onReviewed }: { reviewer: boolean; onReviewed?
 
   async function submit(event: React.FormEvent<HTMLFormElement>, id?: number) {
     event.preventDefault();
-    if (actionLock.current || (reviewer && loading) || session !== getAuthSessionVersion()) return;
+    if (actionLock.current || (reviewer && fetching) || session !== getAuthSessionVersion()) return;
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
     const listing = normalizeAuthDigits(String(values.listing ?? '').trim());
@@ -94,41 +114,46 @@ function CasesContent({ reviewer, onReviewed }: { reviewer: boolean; onReviewed?
     actionLock.current = true; setSaving(true); setSaveError('');
     try {
       const saved = await operations<Case>(`${path}/${id ? `${id}/` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(data) });
-      if (session !== getAuthSessionVersion()) return;
+      if (!alive.current || session !== getAuthSessionVersion()) return;
       if (!id) {
         form.reset();
-        setPage(1);
-        setItems(current => [saved, ...(page === 1 ? current.filter(item => item.id !== saved.id) : [])].slice(0, 20));
+        setQuery(current => ({ ...current, page: 1 }));
       }
       setNotice(id ? 'نتیجه رسیدگی ذخیره شد.' : `گزارش ثبت شد. کد پیگیری ${saved.id.toLocaleString('fa-IR')}`);
       setRevision((value) => value + 1);
       if (id) onReviewed?.();
     } catch (failure) {
-      if (session !== getAuthSessionVersion()) return;
+      if (!alive.current || session !== getAuthSessionVersion()) return;
       const invalidListing = failure instanceof ApiError && failure.status === 400 &&
         failure.payload !== null && typeof failure.payload === 'object' && 'listing' in failure.payload;
       setSaveError(invalidListing ? 'آگهی فعالی با این شماره پیدا نشد. شماره را بررسی کنید یا این فیلد را خالی بگذارید.'
         : failure instanceof Error ? failure.message : 'ثبت انجام نشد.');
     } finally {
       actionLock.current = false;
-      if (session === getAuthSessionVersion()) setSaving(false);
+      if (alive.current && session === getAuthSessionVersion()) setSaving(false);
     }
   }
 
   function changePage(target: number) {
     setItems([]);
     setLoading(true);
-    setPage(target);
+    setQuery(current => ({ ...current, page: target }));
   }
 
-  const busy = loading || saving;
-  return <section dir="rtl" className="min-w-0 space-y-5" aria-busy={busy}>
+  const busy = fetching || saving;
+  return <section dir="rtl" aria-label={reviewer ? 'رسیدگی به شکایت‌ها' : 'پیگیری شکایت‌های من'} className="min-w-0 space-y-5" aria-busy={busy}>
     <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e6e0d8] bg-white p-4 sm:p-6">
       <div className="flex min-w-0 items-start gap-3">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#183B56]/[0.07] text-[#183B56]"><ShieldCheck className="size-5" aria-hidden="true" /></span>
         <div className="min-w-0"><h2 className="font-bold leading-7 text-[#183B56] sm:text-lg">{reviewer ? 'رسیدگی به گزارش‌ها و شکایت‌ها' : 'گزارش و پیگیری شکایت'}</h2><p className="mt-1 text-xs leading-6 text-muted-foreground">{reviewer ? 'شرح پرونده را بررسی کنید و پاسخ و وضعیت رسیدگی را ثبت کنید.' : 'درخواست خود را ثبت کنید و پاسخ تیم رسیدگی را از همین بخش ببینید.'}</p></div>
       </div>
       <Button variant="outline" size="sm" disabled={busy} className="rounded-xl" onClick={() => setRevision((value) => value + 1)}><RefreshCw className={`size-4 ${loading ? 'motion-safe:animate-spin' : ''}`} />تازه‌سازی پرونده‌ها</Button>
+    </div>
+    <div className="grid min-w-0 gap-3 rounded-2xl border border-[#e6e0d8] bg-white p-4 sm:grid-cols-2 xl:grid-cols-4">
+      <label className="grid min-w-0 gap-2 text-sm">موضوع یا کد پیگیری<Input aria-label="جست‌وجوی موضوع یا کد پیگیری" placeholder="موضوع شکایت یا شماره پرونده" maxLength={100} disabled={saving} value={query.q} onChange={event => setQuery(current => ({ ...current, q: event.target.value, page: 1 }))} /></label>
+      {reviewer && <label className="grid min-w-0 gap-2 text-sm">متقاضی<Input aria-label="جست‌وجوی متقاضی" placeholder="نام، نام کاربری، موبایل یا شناسه" maxLength={100} disabled={saving} value={query.requester} onChange={event => setQuery(current => ({ ...current, requester: event.target.value, page: 1 }))} /></label>}
+      <label className="grid min-w-0 gap-2 text-sm">وضعیت پرونده<select aria-label="وضعیت پرونده" className="h-10 min-w-0 rounded-xl border bg-white px-3" disabled={saving} value={query.status} onChange={event => setQuery(current => ({ ...current, status: event.target.value as CaseStatus, page: 1 }))}><option value="">همه وضعیت‌ها</option>{Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+      <Button variant="outline" className="self-end" disabled={saving || !filtered} onClick={() => setQuery(emptyCaseQuery)}>پاک کردن فیلترها</Button>
     </div>
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}<Button variant="outline" size="sm" disabled={busy} className="mr-2" onClick={() => setRevision((value) => value + 1)}>تلاش دوباره</Button></div>}
     {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm leading-7 text-emerald-800">{notice}</p>}
@@ -145,10 +170,10 @@ function CasesContent({ reviewer, onReviewed }: { reviewer: boolean; onReviewed?
       </fieldset>
     </form>}
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1"><h3 className="flex items-center gap-2 font-bold text-[#183B56]"><ClipboardList className="size-4" aria-hidden="true" />{reviewer ? 'پرونده‌های ثبت‌شده' : 'پرونده‌های من'}</h3>{!loading && !error && <span className="text-xs text-muted-foreground">{count.toLocaleString('fa-IR')} پرونده</span>}</div>
-      {loading && <p role="status" className="rounded-2xl border bg-white p-5 text-sm text-muted-foreground">در حال دریافت پرونده‌ها…</p>}
-      {!loading && !error && items.length === 0 && <div className="rounded-2xl border border-dashed border-[#dcd5ca] bg-white px-5 py-12 text-center"><ClipboardList className="mx-auto mb-3 size-9 text-[#b3986c]" aria-hidden="true" /><p className="font-semibold text-[#183B56]">پرونده‌ای ثبت نشده است.</p><p className="mt-2 text-xs leading-6 text-muted-foreground">{reviewer ? 'درخواست‌های جدید کاربران در این بخش نمایش داده می‌شوند.' : 'درخواست‌هایی که ثبت می‌کنید، همراه با وضعیت و پاسخ در این بخش قرار می‌گیرند.'}</p></div>}
-      {items.map((item) => <article key={item.id} data-case-id={item.id} className="min-w-0 overflow-hidden rounded-2xl border border-[#e6e0d8] bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1"><h3 className="flex items-center gap-2 font-bold text-[#183B56]"><ClipboardList className="size-4" aria-hidden="true" />{reviewer ? 'پرونده‌های ثبت‌شده' : 'پرونده‌های من'}</h3>{!fetching && !error && <span className="text-xs text-muted-foreground">{count.toLocaleString('fa-IR')} {filtered ? 'نتیجه' : 'پرونده'}</span>}</div>
+      {fetching && <p role="status" className="rounded-2xl border bg-white p-5 text-sm text-muted-foreground">در حال دریافت پرونده‌ها…</p>}
+      {!fetching && !error && visible.length === 0 && <div className="rounded-2xl border border-dashed border-[#dcd5ca] bg-white px-5 py-12 text-center"><ClipboardList className="mx-auto mb-3 size-9 text-[#b3986c]" aria-hidden="true" /><p className="font-semibold text-[#183B56]">{filtered ? 'پرونده‌ای با این فیلترها پیدا نشد.' : 'پرونده‌ای ثبت نشده است.'}</p><p className="mt-2 text-xs leading-6 text-muted-foreground">{filtered ? 'موضوع، متقاضی یا وضعیت انتخاب‌شده را تغییر دهید.' : reviewer ? 'درخواست‌های جدید کاربران در این بخش نمایش داده می‌شوند.' : 'درخواست‌هایی که ثبت می‌کنید، همراه با وضعیت و پاسخ در این بخش قرار می‌گیرند.'}</p></div>}
+      {visible.map((item) => <article key={`${item.id}:${item.updated_at}`} data-case-id={item.id} className="min-w-0 overflow-hidden rounded-2xl border border-[#e6e0d8] bg-white">
         <div className="space-y-3 border-b border-[#eee9e2] p-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-medium text-muted-foreground">پروندهٔ #{item.id.toLocaleString('fa-IR')}</span><Badge variant="outline" className={`rounded-full px-2.5 py-1 text-[11px] ${caseColors[item.status] || ''}`}>{statuses[item.status] || item.status}</Badge></div>
           <h4 className="break-words font-bold leading-7 text-[#183B56]">{item.subject}</h4>
@@ -189,7 +214,9 @@ const sections = [
   { value: 'businesses', label: 'کسب‌وکارها', icon: Building2 },
   { value: 'cases', label: 'پرونده‌ها', icon: ClipboardList },
   { value: 'permits', label: 'دفتر بررسی مجوزها', icon: FileText },
-  { value: 'reports', label: 'گزارش‌های جامع', icon: BarChart3, upcoming: 'خروجی و گزارش‌های جامع سازمانی هنوز آماده نیست. آمار فعلی از بخش داشبورد در دسترس است.' },
+  { value: 'reports', label: 'گزارش‌های جامع', icon: BarChart3 },
+  { value: 'referral', label: 'امتیازها و مزایا', icon: ShieldCheck },
+  { value: 'settings', label: 'پروفایل و تنظیمات', icon: Settings },
 ];
 
 function OrganizationContent() {
@@ -197,12 +224,17 @@ function OrganizationContent() {
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useDashboardSection('org-panel');
-  const session = useRef(getAuthSessionVersion()).current;
+  const session = getAuthSessionVersion();
   const refreshSummary = useCallback(() => setRevision((value) => value + 1), []);
+  if (useInputsChanged([revision, session, tab])) {
+      if (!(tab !== 'dashboard')) {
+          setError('');
+      }
+  }
   useEffect(() => {
     if (tab !== 'dashboard') return;
     const controller = new AbortController();
-    setError('');
+
     operations<Record<string, number>>('organization/summary/', { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted && session === getAuthSessionVersion()) setSummary(data);
     }).catch((failure) => { if (!controller.signal.aborted && session === getAuthSessionVersion()) setError(failure instanceof Error ? failure.message : 'دریافت آمار انجام نشد.'); });
@@ -219,6 +251,9 @@ function OrganizationContent() {
       <Button variant="outline" onClick={() => setTab('cases')}>مشاهده پرونده‌ها</Button>
     </TabsContent>
     <TabsContent value="cases" className="mt-6"><OrganizationCases reviewer onReviewed={refreshSummary} /></TabsContent>
+    <TabsContent value="reports" className="mt-6"><OrganizationReportsPanel /></TabsContent>
+    <TabsContent value="referral" className="mt-6"><ReferralTab /></TabsContent>
+    <TabsContent value="settings" className="mt-6 rounded-2xl border bg-white p-5"><ProfileSettingsForm /></TabsContent>
     <TabsContent value="businesses" className="mt-6"><OrganizationDirectory kind="businesses" /></TabsContent>
     <TabsContent value="listings" className="mt-6"><OrganizationDirectory kind="listings" /></TabsContent>
     <TabsContent value="permits" className="mt-6 space-y-3">
@@ -226,29 +261,4 @@ function OrganizationContent() {
       <ContentManagementPanel resource="permits" />
     </TabsContent>
   </RoleDashboard>;
-}
-
-function OrganizationDirectory({ kind }: { kind: string }) {
-  const [data, setData] = useState<Page<Record<string, string | number | null>> | null>(null);
-  const [page, setPage] = useState(1);
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const session = useRef(getAuthSessionVersion()).current;
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true); setData(null); setError('');
-    operations<Page<Record<string, string | number | null>>>(`organization/${kind}/?page=${page}`, { signal: controller.signal }).then((result) => {
-      if (!controller.signal.aborted && session === getAuthSessionVersion()) setData(result);
-    }).catch((failure) => { if (!controller.signal.aborted && session === getAuthSessionVersion()) setError(failure instanceof Error ? failure.message : 'دریافت اطلاعات انجام نشد.'); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [kind, page, revision, session]);
-  const labels: Record<string, string> = { id: 'شناسه', name: 'نام', city: 'شهر', verification_status: 'وضعیت بررسی', license_number: 'شماره مجوز ثبت‌شده', license_issuer: 'مرجع صادرکننده', license_expires_at: 'انقضا', brand_name: 'برند', model_name: 'مدل', free_zone: 'منطقه آزاد', status: 'وضعیت' };
-  const values: Record<string, string> = { verified: 'تأییدشده', unverified: 'تأییدنشده', pending: 'در انتظار بررسی', rejected: 'ردشده', suspended: 'تعلیق‌شده', active: 'فعال' };
-  return <section className="space-y-4" aria-busy={loading}>
-    {error && <div role="alert" className="text-sm text-red-700">{error}<Button variant="outline" className="mr-2" disabled={loading} onClick={() => setRevision((value) => value + 1)}>تلاش دوباره</Button></div>}
-    {loading && <p role="status">در حال دریافت…</p>}
-    {data && <><p className="text-sm">{data.count.toLocaleString('fa-IR')} مورد</p>{!data.results.length && <p>موردی وجود ندارد.</p>}<div className="grid gap-4 sm:grid-cols-2">{data.results.map((row) => <dl key={row.id} className="space-y-2 rounded-xl border p-4">{Object.entries(row).map(([key, value]) => <div key={key} className="flex flex-wrap justify-between gap-3 text-sm"><dt className="text-muted-foreground">{labels[key] || key}</dt><dd className="min-w-0 break-words">{value === null || value === '' ? 'ثبت نشده' : values[String(value)] || (typeof value === 'number' ? value.toLocaleString('fa-IR') : value)}</dd></div>)}</dl>)}</div></>}
-    <div className="flex items-center gap-3"><Button variant="outline" disabled={page === 1 || loading} onClick={() => setPage((value) => value - 1)}>قبلی</Button><span className="text-sm">صفحه {page.toLocaleString('fa-IR')}</span><Button variant="outline" disabled={!data?.next || loading} onClick={() => setPage((value) => value + 1)}>بعدی</Button></div>
-  </section>;
 }

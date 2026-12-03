@@ -32,7 +32,7 @@ export function BusinessTeamPanel() {
 }
 function TeamEditor({ user }: { user: AuthUser }) {
   const [store] = useState(createBusinessTeamStore);
-  const { members, loading, saving, loaded, next, loadError, mutationError, load, add, update, remove } = useStore(store);
+  const { members, loading, saving, loaded, next, previous, cursor, loadError, mutationError, load, cancel, add, update, remove } = useStore(store);
   const access = user.businessAccess!;
   const canGrantListings = access.is_owner || access.can_manage_listings;
   const [phone, setPhone] = useState('');
@@ -41,27 +41,33 @@ function TeamEditor({ user }: { user: AuthUser }) {
   const [canManageMembers, setCanManageMembers] = useState(false);
   const [editing, setEditing] = useState<BusinessMember | null>(null);
   const [deleting, setDeleting] = useState<BusinessMember | null>(null);
+  const [search, setSearch] = useState('');
+  const [notice, setNotice] = useState('');
   const busy = loading || saving;
-  useEffect(() => { void load(true); }, [load]);
+  useEffect(() => {
+    store.setState({ members: [], next: null, previous: null, loaded: false, loading: true });
+    const timer = window.setTimeout(() => void load({ query: search, cursor: null }), search ? 350 : 0);
+    return () => { window.clearTimeout(timer); cancel(); };
+  }, [store, load, cancel, search]);
   const refreshOwnAccess = async (member: BusinessMember) => {
-    if (member.user === user.id) await useAuth.getState().refreshSession();
+    if (member.user === user.id && useAuth.getState().currentUser?.id === user.id) await useAuth.getState().refreshSession();
   };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     const result = await add({ phoneNumber: phone, role, canManageListings, canManageMembers });
-    if (result) setPhone('');
+    if (result) { setPhone(''); setNotice('عضو اضافه شد؛ فهرست با فیلتر جاری به‌روز شد.'); }
   };
   const saveEdit = async () => {
     if (!editing) return;
     const result = await update(editing.id, { role: editing.role, status: editing.status,
       can_manage_listings: editing.can_manage_listings, can_manage_members: editing.can_manage_members });
-    if (result) { setEditing(null); await refreshOwnAccess(result); }
+    if (result) { setEditing(null); setNotice('دسترسی عضو ذخیره شد.'); await refreshOwnAccess(result); }
   };
   const confirmDelete = async () => {
     if (!deleting) return;
-    if (await remove(deleting.id)) { setDeleting(null); await refreshOwnAccess(deleting); }
+    if (await remove(deleting.id)) { setDeleting(null); setNotice('دسترسی عضو حذف شد.'); await refreshOwnAccess(deleting); }
   };
-  return <div className="grid items-start gap-5 lg:grid-cols-[320px_1fr]">
+  return <section aria-label="مدیریت اعضای تیم" className="grid items-start gap-5 lg:grid-cols-[320px_1fr]">
     <Card><CardHeader><CardTitle className="text-base">افزودن عضو تیم</CardTitle></CardHeader>
       <CardContent><form onSubmit={submit}><fieldset disabled={busy} className="space-y-4">
         <div className="space-y-2"><Label htmlFor="member-phone">شماره موبایل کاربر</Label><Input id="member-phone" value={phone} onChange={event => setPhone(normalizeAuthDigits(event.target.value))} type="tel" dir="ltr" placeholder="0912..." required /></div>
@@ -73,26 +79,29 @@ function TeamEditor({ user }: { user: AuthUser }) {
         <Button type="submit" className="w-full" disabled={busy || !phone.trim()}>{saving ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />} افزودن</Button>
       </fieldset></form>{mutationError && !editing && !deleting && <p role="alert" className="mt-3 text-sm text-red-700">{mutationError}</p>}</CardContent>
     </Card>
-    <Card><CardHeader className="flex flex-row items-center justify-between gap-2"><CardTitle className="flex items-center gap-2 text-base"><Users className="size-5" /> اعضای تیم</CardTitle><Button size="sm" variant="outline" disabled={busy} onClick={() => void load(true)}><RefreshCw className="size-4" /> تازه‌سازی</Button></CardHeader>
+    <Card><CardHeader className="flex flex-row items-center justify-between gap-2"><CardTitle className="flex items-center gap-2 text-base"><Users className="size-5" /> اعضای تیم</CardTitle><Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}><RefreshCw className="size-4" /> تازه‌سازی</Button></CardHeader>
       <CardContent>
-        {loadError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-red-700">{loadError}<Button variant="outline" size="sm" disabled={busy} onClick={() => void load(!loaded)}>تلاش دوباره</Button></div>}
-        {members.length === 0 && loading ? <div role="status" className="flex justify-center p-8"><Loader2 className="size-5 animate-spin" /></div> : loaded && !loadError && members.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">هنوز عضوی اضافه نشده است.</p> : <div className="divide-y">{members.map(member => <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <label className="mb-4 block space-y-2 text-sm"><span>جست‌وجوی اعضای تیم</span><Input aria-label="جست‌وجوی اعضای تیم" value={search} maxLength={100} disabled={saving} onChange={event => { const value = normalizeAuthDigits(event.target.value); if (value !== search) { setNotice(''); cancel(); setSearch(value); } }} placeholder="نام، نام کاربری یا شماره موبایل" /></label>
+        <p className="mb-3 text-xs text-muted-foreground">حداکثر ۲۰ عضو در هر صفحه؛ جست‌وجو در کل اعضای همین کسب‌وکار انجام می‌شود.</p>
+        {notice && <p role="status" className="mb-3 text-sm text-emerald-700">{notice}</p>}
+        {loadError && <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 text-sm text-red-700">{loadError}<Button variant="outline" size="sm" disabled={busy} onClick={() => void load()}>تلاش دوباره</Button>{cursor && <Button variant="outline" size="sm" disabled={busy} onClick={() => void load({ cursor: null })}>صفحهٔ اول</Button>}</div>}
+        {members.length === 0 && loading ? <div role="status" className="flex justify-center p-8"><Loader2 className="size-5 animate-spin" /></div> : loaded && !loadError && members.length === 0 ? <p className="p-8 text-center text-sm text-muted-foreground">{search.trim() ? 'عضوی مطابق جست‌وجو پیدا نشد.' : 'هنوز عضوی اضافه نشده است.'}</p> : <div className="divide-y">{members.map(member => <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div className="min-w-0"><p className="break-words font-medium">{member.user_name}</p><p className="text-xs text-muted-foreground" dir="ltr">{member.phone_number}</p><p className="mt-1 text-xs text-muted-foreground">{roleLabels[member.role]} · {member.status === 'active' ? 'فعال' : 'غیرفعال'}</p><p className="mt-1 text-xs text-muted-foreground">{member.can_manage_listings ? 'مدیریت آگهی‌ها' : 'بدون مدیریت آگهی'} · {member.can_manage_members ? 'مدیریت اعضا' : 'بدون مدیریت اعضا'}</p></div>
           <div className="flex gap-1"><Button variant="ghost" size="icon" disabled={busy} onClick={() => { store.setState({ mutationError: '' }); setEditing({ ...member }); }} aria-label={`ویرایش دسترسی ${member.user_name}`}><Pencil className="size-4" /></Button><Button variant="ghost" size="icon" disabled={busy} className="text-red-600" onClick={() => { store.setState({ mutationError: '' }); setDeleting(member); }} aria-label={`حذف دسترسی ${member.user_name}`}><Trash2 className="size-4" /></Button></div>
         </div>)}</div>}
-        {next && <Button variant="outline" className="mt-4 w-full" disabled={busy} onClick={() => void load()}>{loading && <Loader2 className="size-4 animate-spin" />} نمایش اعضای بیشتر</Button>}
+        <nav aria-label="صفحه‌بندی اعضای تیم" className="mt-4 flex justify-center gap-3"><Button variant="outline" disabled={busy || !previous} onClick={() => void load({ cursor: previous })}>قبلی</Button><Button variant="outline" disabled={busy || !next} onClick={() => void load({ cursor: next })}>بعدی</Button></nav>
       </CardContent>
     </Card>
-    <Dialog open={Boolean(editing)} onOpenChange={open => { if (!open && !saving) setEditing(null); }}><DialogContent dir="rtl"><DialogHeader><DialogTitle>ویرایش دسترسی عضو</DialogTitle><DialogDescription>{editing?.user_name} · تغییر دسترسی از زمان ذخیره اعمال می‌شود.</DialogDescription></DialogHeader>
-      {editing && <fieldset disabled={saving} className="space-y-4">
+    <Dialog open={Boolean(editing)} onOpenChange={open => { if (!open && !busy) setEditing(null); }}><DialogContent dir="rtl"><DialogHeader><DialogTitle>ویرایش دسترسی عضو</DialogTitle><DialogDescription>{editing?.user_name} · تغییر دسترسی از زمان ذخیره اعمال می‌شود.</DialogDescription></DialogHeader>
+      {editing && <fieldset disabled={busy} className="space-y-4">
         <RoleSelect value={editing.role} onChange={role => setEditing({ ...editing, role })} />
         <label className="flex items-center gap-2 text-sm"><Checkbox checked={editing.status === 'active'} onCheckedChange={value => setEditing({ ...editing, status: value === true ? 'active' : 'disabled' })} /> عضویت فعال</label>
         <label className="flex items-center gap-2 text-sm"><Checkbox disabled={!canGrantListings && !editing.can_manage_listings} checked={editing.can_manage_listings} onCheckedChange={value => setEditing({ ...editing, can_manage_listings: value === true })} /> مدیریت آگهی‌ها</label>
         <label className="flex items-center gap-2 text-sm"><Checkbox checked={editing.can_manage_members} onCheckedChange={value => setEditing({ ...editing, can_manage_members: value === true })} /> مدیریت اعضا</label>
         {editing.user === user.id && <p className="text-sm text-amber-700">این عضو حساب شماست؛ با لغو دسترسی مدیریت، این بخش بسته می‌شود.</p>}
       </fieldset>}{mutationError && <p role="alert" className="text-sm text-red-700">{mutationError}</p>}
-      <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setEditing(null)}>انصراف</Button><Button disabled={saving} onClick={() => void saveEdit()}>{saving && <Loader2 className="size-4 animate-spin" />} ذخیره دسترسی</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setEditing(null)}>انصراف</Button><Button disabled={busy} onClick={() => void saveEdit()}>{saving && <Loader2 className="size-4 animate-spin" />} ذخیره دسترسی</Button></DialogFooter>
     </DialogContent></Dialog>
-    <Dialog open={Boolean(deleting)} onOpenChange={open => { if (!open && !saving) setDeleting(null); }}><DialogContent dir="rtl"><DialogHeader><DialogTitle>حذف دسترسی عضو</DialogTitle><DialogDescription>دسترسی «{deleting?.user_name}» به این کسب‌وکار حذف شود؟ حساب کاربری او باقی می‌ماند.</DialogDescription></DialogHeader>{mutationError && <p role="alert" className="text-sm text-red-700">{mutationError}</p>}<DialogFooter><Button variant="outline" disabled={saving} onClick={() => setDeleting(null)}>انصراف</Button><Button variant="destructive" disabled={saving} onClick={() => void confirmDelete()}>{saving && <Loader2 className="size-4 animate-spin" />} حذف دسترسی</Button></DialogFooter></DialogContent></Dialog>
-  </div>;
+    <Dialog open={Boolean(deleting)} onOpenChange={open => { if (!open && !busy) setDeleting(null); }}><DialogContent dir="rtl"><DialogHeader><DialogTitle>حذف دسترسی عضو</DialogTitle><DialogDescription>دسترسی «{deleting?.user_name}» به این کسب‌وکار حذف شود؟ حساب کاربری او باقی می‌ماند.</DialogDescription></DialogHeader>{mutationError && <p role="alert" className="text-sm text-red-700">{mutationError}</p>}<DialogFooter><Button variant="outline" disabled={busy} onClick={() => setDeleting(null)}>انصراف</Button><Button variant="destructive" disabled={busy} onClick={() => void confirmDelete()}>{saving && <Loader2 className="size-4 animate-spin" />} حذف دسترسی</Button></DialogFooter></DialogContent></Dialog>
+  </section>;
 }

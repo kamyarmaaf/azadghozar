@@ -10,7 +10,7 @@ export type TopUp = {
   created_at: string;
 };
 type Gateways = { sandbox_enabled: boolean; gateways: Gateway[] };
-type Wallet = Gateways & { initial_credit: string; sandbox_credit: string; available: string; held: string; topups: TopUp[] };
+type Wallet = Gateways & { initial_credit: string; sandbox_credit: string; available: string; held: string; topups: TopUp[]; purchases?: { id: number; kind: string; tier?: string; term_months?: number; amount: string; created_at: string }[] };
 
 const path = '/operations/wallet/';
 export const walletApi = {

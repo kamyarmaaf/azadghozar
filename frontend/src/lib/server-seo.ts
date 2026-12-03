@@ -1,10 +1,10 @@
 import { cache } from 'react';
 import { headers } from 'next/headers';
 import type { Metadata } from 'next';
-import { resolveSeo, type ContentSeo } from './seo';
+import { isContentSeo, isPrivateSeoPath, isSeoDetailPath, resolveSeo, type ContentSeo } from './seo';
 
 export const readServerSeo = cache(async (path: string): Promise<ContentSeo | null> => {
-  if (!/^\/(magazine|blog|videos)\/[^/]+\/?$/.test(path)) return null;
+  if (!isSeoDetailPath(path) || isPrivateSeoPath(path)) return null;
   try {
     const requestHeaders = await headers();
     const host = requestHeaders.get('host') || 'localhost:3002';
@@ -14,7 +14,8 @@ export const readServerSeo = cache(async (path: string): Promise<ContentSeo | nu
     const api = new URL(configuredApi, origin).href.replace(/\/$/, '');
     const response = await fetch(`${api}/content/seo/?${new URLSearchParams({ path })}`, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!response.ok) return null;
-    return resolveSeo(await response.json() as ContentSeo, origin);
+    const data: unknown = await response.json();
+    return isContentSeo(data) ? resolveSeo(data, origin) : null;
   } catch { return null; }
 });
 

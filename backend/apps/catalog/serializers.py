@@ -8,6 +8,8 @@ from apps.image_processing import (
     InvalidImageUpload,
     compress_uploaded_image,
 )
+from apps.catalog.auction_listing_lock import listing_has_bids, require_unbid_listing
+from apps.catalog.listing_lifetime import publication_has_expired, require_unexpired_publication
 
 from apps.catalog.models import (
     Brand,
@@ -23,7 +25,8 @@ from apps.catalog.models import (
 class BodyTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = BodyType
-        fields = ("id", "name", "is_active", "sort_order")
+        fields = ("id", "name", "is_active", "sort_order", "created_at", "updated_at")
+        read_only_fields = ('id', 'created_at', 'updated_at')
 
 
 def ensure_catalog_brand(name: str) -> None:
@@ -135,7 +138,7 @@ class BrandSerializer(serializers.ModelSerializer):
             queryset = queryset.exclude(pk=self.instance.pk)
         if queryset.exists():
             raise serializers.ValidationError(
-                "A brand with this name already exists."
+                "برندی با این نام قبلاً ثبت شده است."
             )
         return value.strip()
 
@@ -185,7 +188,7 @@ class VehicleModelSerializer(serializers.ModelSerializer):
                 queryset = queryset.exclude(pk=self.instance.pk)
             if queryset.exists():
                 raise serializers.ValidationError(
-                    {"name": "This model already exists for the brand."}
+                    {"name": "این مدل برای این برند قبلاً ثبت شده است."}
                 )
             attrs["name"] = name
 
@@ -268,7 +271,7 @@ class VehicleTrimSerializer(serializers.ModelSerializer):
                 queryset = queryset.exclude(pk=self.instance.pk)
             if queryset.exists():
                 raise serializers.ValidationError(
-                    {"name": "This trim already exists for the model."}
+                    {"name": "این تیپ برای این مدل قبلاً ثبت شده است."}
                 )
             attrs["name"] = name
 
@@ -368,6 +371,7 @@ class VehicleListingSummarySerializer(
         model = VehicleListing
         fields = (
             "id",
+            "pinned_until",
             "brand_name",
             "model_name",
             "trim_name",
@@ -403,6 +407,8 @@ class AdminPendingListingSerializer(
         fields = (
             "id",
             "owner_name",
+            "requested_instant_sale",
+            "custom_title",
             "brand_name",
             "model_name",
             "trim_name",
@@ -410,6 +416,26 @@ class AdminPendingListingSerializer(
             "price",
             "created_at",
             "cover_image",
+        )
+        read_only_fields = fields
+
+
+class AdminManagedListingSerializer(AdminPendingListingSerializer):
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+    owner_id = serializers.IntegerField(read_only=True)
+    owner_phone = serializers.CharField(source='owner.phone_number', read_only=True)
+    business_name = serializers.CharField(source='business.name', read_only=True, default='')
+    has_unsettled_auction = serializers.BooleanField(read_only=True)
+    publication_expired = serializers.SerializerMethodField()
+
+    def get_publication_expired(self, listing):
+        return publication_has_expired(listing)
+
+    class Meta(AdminPendingListingSerializer.Meta):
+        fields = AdminPendingListingSerializer.Meta.fields + (
+            'status', 'status_label', 'owner_id', 'owner_phone', 'business_name', 'city',
+            'updated_at', 'published_at', 'expires_at', 'view_count', 'rejection_reason',
+            'is_instant_sale', 'is_special_sale', 'has_unsettled_auction', 'publication_expired',
         )
         read_only_fields = fields
 
@@ -495,7 +521,29 @@ class VehicleListingComparisonSerializer(
         read_only_fields = fields
 
 
+def promote_listing_cover(listing, image_id):
+    """Promote a saved upload without colliding with the unique image positions."""
+    images = list(listing.images.order_by('sort_order', 'id'))
+    if not images or images[0].pk == image_id:
+        return
+    images.sort(key=lambda image: image.pk != image_id)
+    listing.images.update(sort_order=F('sort_order') + 100)
+    for position, image in enumerate(images):
+        image.sort_order = position
+    VehicleListingImage.objects.bulk_update(images, ['sort_order'])
+
+
 class VehicleListingSerializer(serializers.ModelSerializer):
+    auction_edit_locked = serializers.SerializerMethodField()
+    publication_expired = serializers.SerializerMethodField()
+
+    def get_publication_expired(self, obj):
+        return publication_has_expired(obj)
+
+    def get_auction_edit_locked(self, obj):
+        annotated = getattr(obj, 'auction_edit_locked', None)
+        return annotated if annotated is not None else listing_has_bids(obj.pk)
+
     images = serializers.ListField(
         child=serializers.FileField(),
         write_only=True,
@@ -508,7 +556,9 @@ class VehicleListingSerializer(serializers.ModelSerializer):
         required=False,
     )
     clear_existing_images = serializers.BooleanField(write_only=True, required=False)
+    cover_upload_index = serializers.IntegerField(min_value=0, max_value=9, write_only=True, required=False)
     remove_video = serializers.BooleanField(write_only=True, required=False)
+    remove_video2 = serializers.BooleanField(write_only=True, required=False)
     image_files = VehicleListingImageSerializer(
         source="images",
         many=True,
@@ -582,6 +632,8 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "business_kind",
             "status",
             "status_label",
+            "auction_edit_locked",
+            "publication_expired",
             "brand_name",
             "model_name",
             "trim_name",
@@ -626,13 +678,20 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "contact_preference",
             "contact_preference_label",
             "video",
+            "video2",
+            "custom_title",
+            "requested_instant_sale",
+            "remove_video2",
             "images",
             "retained_image_ids",
             "clear_existing_images",
+            "cover_upload_index",
             "remove_video",
             "image_files",
             "rejection_reason",
             "published_at",
+            "expires_at",
+            "pinned_until",
             "created_at",
             "updated_at",
         )
@@ -666,6 +725,8 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             "image_files",
             "rejection_reason",
             "published_at",
+            "expires_at",
+            "pinned_until",
             "created_at",
             "updated_at",
         )
@@ -699,6 +760,9 @@ class VehicleListingSerializer(serializers.ModelSerializer):
             )
         return upload
 
+    def validate_video2(self, upload):
+        return self.validate_video(upload)
+
     def validate_contact_number(self, value: str) -> str:
         normalized = value.strip().replace(" ", "").replace("-", "")
         digits = normalized.lstrip("+")
@@ -710,6 +774,17 @@ class VehicleListingSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs: dict) -> dict:
         attrs = super().validate(attrs)
+        request = self.context.get('request')
+        professional_changes = bool(attrs.get('video2')) or any(
+            attrs.get(key) and (self.instance is None or attrs[key] != getattr(self.instance, key))
+            for key in ('custom_title', 'requested_instant_sale')
+        )
+        if professional_changes:
+            from apps.businesses.gallery_plan import has_professional_access
+            if not getattr(getattr(request, 'user', None), 'is_staff', False) and not has_professional_access(getattr(request, 'user', None), self.instance):
+                raise serializers.ValidationError({'detail': 'عنوان اختصاصی، فروش فوری و ویدیوی دوم به پلن حرفه‌ای فعال نیاز دارند.'})
+        if attrs.get('remove_video2') and attrs.get('video2'):
+            raise serializers.ValidationError({'video2': 'حذف و جایگزینی هم‌زمان ویدیوی دوم مجاز نیست.'})
         uploads = attrs.get("images", [])
         retained_image_ids = attrs.get("retained_image_ids")
         if attrs.pop("clear_existing_images", False):
@@ -779,6 +854,10 @@ class VehicleListingSerializer(serializers.ModelSerializer):
                 {"images": "A listing must contain between 5 and 10 images."}
             )
 
+        cover_index = attrs.get('cover_upload_index')
+        if cover_index is not None and cover_index >= len(uploads):
+            raise serializers.ValidationError({'cover_upload_index': 'تصویر اصلی باید یکی از تصاویر جدید همین درخواست باشد.'})
+
         if attrs.get("remove_video") and attrs.get("video"):
             raise serializers.ValidationError(
                 {"video": "Upload a new video or remove the current one, not both."}
@@ -803,22 +882,41 @@ class VehicleListingSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data: dict) -> VehicleListing:
         uploads = validated_data.pop("images", [])
+        cover_index = validated_data.pop('cover_upload_index', None)
         validated_data.pop("retained_image_ids", None)
         validated_data.pop("remove_video", None)
+        validated_data.pop('remove_video2', None)
         listing = VehicleListing.objects.create(**validated_data)
         ensure_catalog_brand(listing.brand_name)
+        created_images = []
         for index, upload in enumerate(uploads):
-            VehicleListingImage.objects.create(
+            created_images.append(VehicleListingImage.objects.create(
                 listing=listing,
                 file=upload,
                 sort_order=index,
                 file_size=upload.size,
                 mime_type="image/webp",
-            )
+            ))
+        if cover_index is not None:
+            promote_listing_cover(listing, created_images[cover_index].pk)
         return listing
     @transaction.atomic
     def update(self, instance, validated_data: dict) -> VehicleListing:
+        # Also protect direct serializer callers. The bid path locks this same
+        # parent row before reserving money or writing its first proposal.
+        locked = VehicleListing.objects.select_for_update().get(pk=instance.pk)
+        require_unbid_listing(instance.pk)
+        request = self.context.get('request')
+        if not getattr(getattr(request, 'user', None), 'is_staff', False):
+            require_unexpired_publication(locked)
+        remove_video2 = validated_data.pop('remove_video2', False)
+        old_video2 = (instance.video2.storage, instance.video2.name) if instance.video2 and (remove_video2 or validated_data.get('video2')) else None
+        if remove_video2:
+            validated_data['video2'] = None
+        if old_video2:
+            transaction.on_commit(lambda: old_video2[0].delete(old_video2[1]))
         uploads = validated_data.pop("images", [])
+        cover_index = validated_data.pop('cover_upload_index', None)
         retained_image_ids = validated_data.pop("retained_image_ids", None)
         remove_video = validated_data.pop("remove_video", False)
         updated_brand_name = validated_data.get("brand_name")
@@ -847,14 +945,17 @@ class VehicleListingSerializer(serializers.ModelSerializer):
                 image.save(update_fields=["sort_order"])
 
         next_sort_order = instance.images.count()
+        created_images = []
         for offset, upload in enumerate(uploads):
-            VehicleListingImage.objects.create(
+            created_images.append(VehicleListingImage.objects.create(
                 listing=instance,
                 file=upload,
                 sort_order=next_sort_order + offset,
                 file_size=upload.size,
                 mime_type="image/webp",
-            )
+            ))
+        if cover_index is not None:
+            promote_listing_cover(instance, created_images[cover_index].pk)
 
         replacing_video = bool(validated_data.get("video"))
         if (remove_video or replacing_video) and instance.video:

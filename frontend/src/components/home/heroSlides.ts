@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { BadgeCheck, Fingerprint, Gavel, Sparkles } from 'lucide-react';
 import type { PageId } from '@/stores/navigation';
+import heroModelAssets from '@/lib/hero-model-assets.json';
 
 export type HeroVisual = 'identity' | 'smart-id' | 'auction' | 'dealers';
 export type HeroCarKind = 'executive-sedan' | 'grand-tourer' | 'premium-suv' | 'luxury-coupe';
@@ -14,6 +15,7 @@ export interface HeroCarConfig {
   modelLabel: string;
   colorLabel: string;
   fallbackImage: string;
+  fallbackSrcSet: string;
   fallbackAlt: string;
 }
 
@@ -49,10 +51,11 @@ export const heroSlides: HeroSlideData[] = [
       kind: 'executive-sedan',
       color: '#080b0e',
       accentColor: '#20272d',
-      modelPath: '/images/hero-light-3d/models/mercedes-hq.glb',
+      modelPath: heroModelAssets.mercedes.path,
       modelLabel: 'Mercedes-Benz S-Class',
       colorLabel: 'OBSIDIAN BLACK',
-      fallbackImage: '/images/hero-light-3d/assets/mercedes.png',
+      fallbackImage: '/images/hero-light-3d/assets/mercedes-1440.webp',
+      fallbackSrcSet: '/images/hero-light-3d/assets/mercedes-640.webp 640w, /images/hero-light-3d/assets/mercedes-960.webp 960w, /images/hero-light-3d/assets/mercedes-1440.webp 1440w',
       fallbackAlt: 'مرسدس بنز S-Class مشکی آزادگذر',
     },
     primaryAction: { label: 'آشنایی با آزادگذر', page: 'about' },
@@ -70,10 +73,11 @@ export const heroSlides: HeroSlideData[] = [
       kind: 'grand-tourer',
       color: '#0c2941',
       accentColor: '#1d4868',
-      modelPath: '/images/hero-light-3d/models/bentley-hq.glb',
+      modelPath: heroModelAssets.bentley.path,
       modelLabel: 'Bentley Continental GT',
       colorLabel: 'MIDNIGHT NAVY',
-      fallbackImage: '/images/hero-light-3d/assets/bentley.png',
+      fallbackImage: '/images/hero-light-3d/assets/bentley-1440.webp',
+      fallbackSrcSet: '/images/hero-light-3d/assets/bentley-640.webp 640w, /images/hero-light-3d/assets/bentley-960.webp 960w, /images/hero-light-3d/assets/bentley-1440.webp 1440w',
       fallbackAlt: 'بنتلی Continental GT سرمه‌ای با شناسنامه هوشمند',
     },
     primaryAction: { label: 'کشف شناسنامه هوشمند', page: 'smart-id' },
@@ -91,10 +95,11 @@ export const heroSlides: HeroSlideData[] = [
       kind: 'premium-suv',
       color: '#f4f4f1',
       accentColor: '#d9dcdd',
-      modelPath: '/images/hero-light-3d/models/rolls-hq.glb',
+      modelPath: heroModelAssets.rolls.path,
       modelLabel: 'Rolls-Royce Ghost',
       colorLabel: 'PEARL WHITE',
-      fallbackImage: '/images/hero-light-3d/assets/rolls.png',
+      fallbackImage: '/images/hero-light-3d/assets/rolls-1440.webp',
+      fallbackSrcSet: '/images/hero-light-3d/assets/rolls-640.webp 640w, /images/hero-light-3d/assets/rolls-960.webp 960w, /images/hero-light-3d/assets/rolls-1440.webp 1440w',
       fallbackAlt: 'رولزرویس Ghost سفید در مزایده آنلاین',
     },
     primaryAction: { label: 'مشاهده صفحه مزایده', page: 'auction' },
@@ -112,10 +117,11 @@ export const heroSlides: HeroSlideData[] = [
       kind: 'luxury-coupe',
       color: '#6f7478',
       accentColor: '#9da1a4',
-      modelPath: '/images/hero-light-3d/models/porsche-hq.glb',
+      modelPath: heroModelAssets.porsche.path,
       modelLabel: 'Porsche 911 Carrera 4S',
       colorLabel: 'GRAPHITE GREY',
-      fallbackImage: '/images/hero-light-3d/assets/porsche.png',
+      fallbackImage: '/images/hero-light-3d/assets/porsche-1440.webp',
+      fallbackSrcSet: '/images/hero-light-3d/assets/porsche-640.webp 640w, /images/hero-light-3d/assets/porsche-960.webp 960w, /images/hero-light-3d/assets/porsche-1440.webp 1440w',
       fallbackAlt: 'پورشه 911 طوسی نمایندگان آزادگذر',
     },
     primaryAction: { label: 'مشاهده نمایندگان', page: 'dealerships' },

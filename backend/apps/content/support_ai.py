@@ -37,8 +37,9 @@ def _tokens(value: str) -> set[str]:
 
 
 def _relevant_faqs(question: str, limit: int = 4) -> list[FrequentlyAskedQuestion]:
+    from .publication import public_content_q
     question_tokens = _tokens(question)
-    candidates = FrequentlyAskedQuestion.objects.filter(is_published=True).only(
+    candidates = FrequentlyAskedQuestion.objects.filter(public_content_q()).only(
         "question", "answer", "category"
     )[:100]
     ranked = sorted(

@@ -1,10 +1,11 @@
 "use client";
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import Link from 'next/link';
+import { useBrowserValue } from '@/hooks/use-browser-value';
 import { apiRequest } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 export function NewsletterUnsubscribePage() {
-  const [token, setToken] = useState<string | null>(null);
-  useEffect(() => { setToken(new URLSearchParams(window.location.search).get('token') || ''); }, []);
+  const token = useBrowserValue<string | null>(() => new URLSearchParams(window.location.search).get('token') || '', null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
@@ -22,6 +23,6 @@ export function NewsletterUnsubscribePage() {
       <p>با تأیید شما، ارسال خبرنامه به این آدرس ایمیل متوقف می‌شود.</p>
       <Button disabled={busy} onClick={() => void unsubscribe()}>{busy ? 'در حال ثبت...' : 'تأیید لغو عضویت'}</Button></>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
-    <a href="/" className="block text-sm underline">بازگشت به خانه</a>
+    <Link prefetch={false} href="/" onNavigate={event => { event.preventDefault(); window.location.assign(new URL('/', window.location.origin).href); }} className="block text-sm underline">بازگشت به خانه</Link>
   </section></main>;
 }

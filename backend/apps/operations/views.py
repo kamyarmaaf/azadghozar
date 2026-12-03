@@ -15,6 +15,7 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.viewsets import ModelViewSet, GenericViewSet
 from rest_framework.exceptions import ValidationError
 from django.shortcuts import get_object_or_404
+from apps.catalog.access import can_manage_listing, managed_listing_q
 from apps.catalog.models import VehicleListing, VehicleListingImage
 from apps.catalog.serializers import VehicleListingSummarySerializer
 from apps.businesses.models import BusinessProfile
@@ -22,6 +23,10 @@ from apps.service_requests.providers import capabilities
 from .models import ListingActivity, Notification, NotificationBroadcast, NewsletterSubscriber, SiteSettings, HomepageBanner, OrganizationCase
 from .serializers import ArticleEditor, VideoEditor, FAQEditor, BannerEditor, SettingsSerializer, NotificationSerializer, CaseSerializer, CaseReviewSerializer, CaseReviewerListSerializer, PermitSerializer, BroadcastCreateSerializer, BroadcastSerializer
 from .serializers import NotificationDetailSerializer
+from .case_filters import PrivateCaseListMixin, filter_cases
+from .content_filters import filter_content
+from .serializers import ArticleAdminList, VideoAdminList, FAQAdminList, BannerAdminList
+from apps.content.publication import public_content_q
 
 
 class Pages(PageNumberPagination):
@@ -45,43 +50,73 @@ class EditorViewSet(ModelViewSet):
     permission_classes = [IsAdminUser]
     pagination_class = Pages
     http_method_names = ["get", "post", "patch", "head", "options"]
+    content_kind = None
+    list_serializer_class = None
+
+    def get_serializer_class(self):
+        return self.list_serializer_class if self.action == 'list' and self.list_serializer_class else super().get_serializer_class()
 
     def get_queryset(self):
-        return self.serializer_class.Meta.model.objects.order_by("-pk")
+        queryset = self.serializer_class.Meta.model.objects.order_by('-pk')
+        if self.action == 'list' and self.content_kind:
+            queryset = filter_content(queryset, self.request.query_params, self.content_kind)
+            queryset = queryset.only(*self.list_serializer_class.Meta.fields) if self.content_kind != 'banners' else queryset.only('id', 'title', 'target_path', 'is_published', 'is_archived', 'published_at', 'sort_order', 'image', 'video')
+        return queryset
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+    def retrieve(self, request, *args, **kwargs):
+        response = super().retrieve(request, *args, **kwargs)
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
 
 class ArticleViewSet(EditorViewSet):
     serializer_class = ArticleEditor
+    list_serializer_class = ArticleAdminList
+    content_kind = 'articles'
 
 
 class VideoViewSet(EditorViewSet):
     serializer_class = VideoEditor
+    list_serializer_class = VideoAdminList
+    content_kind = 'videos'
 
 
 class FAQViewSet(EditorViewSet):
     serializer_class = FAQEditor
+    list_serializer_class = FAQAdminList
+    content_kind = 'faqs'
 
 
 class BannerViewSet(EditorViewSet):
     serializer_class = BannerEditor
-
-    def get_queryset(self):
-        return HomepageBanner.objects.all()
+    list_serializer_class = BannerAdminList
+    content_kind = 'banners'
 
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def public_configuration(request):
-    settings = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
-    return Response({
-        "settings": SettingsSerializer(settings).data,
-        "banners": BannerEditor(HomepageBanner.objects.filter(is_published=True).exclude(image="", video="")[:12], many=True, context={"request": request}).data,
-        "stats": {
-            "active_listings": VehicleListing.objects.filter(status="active").count(),
-            "verified_businesses": BusinessProfile.objects.filter(verification_status="verified").count(),
-        },
-        "providers": capabilities(),
-    })
+    from .public_cache import cached_public_configuration
+    def build():
+        settings = SiteSettings.objects.filter(pk=1).first() or SiteSettings()
+        return {
+            "settings": dict(SettingsSerializer(settings).data),
+            "banners": [dict(item) for item in BannerEditor(HomepageBanner.objects.filter(public_content_q()).exclude(image="", video="")[:12], many=True, context={"request": request}).data],
+            "stats": {
+                "active_listings": VehicleListing.objects.filter(status="active").count(),
+                "verified_businesses": BusinessProfile.objects.filter(verification_status="verified").count(),
+            },
+            "providers": capabilities(),
+        }
+    response = Response(cached_public_configuration(request.build_absolute_uri('/'), build))
+    # Keep the server-side cache, but revalidate public publication transitions.
+    response['Cache-Control'] = 'public, no-cache, must-revalidate'
+    return response
 
 
 @api_view(["GET", "PATCH"])
@@ -128,7 +163,7 @@ def unsubscribe(request, token):
 
 
 def record_activity(request, listing, kind):
-    if request.user.is_authenticated and (request.user.is_staff or listing.owner_id == request.user.id):
+    if can_manage_listing(request.user, listing):
         return
     # Deduplicate anonymous repeats without database sessions or storing IPs.
     if request.user.is_authenticated:
@@ -195,30 +230,34 @@ class NotificationsViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mix
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def analytics(request):
-    listings = VehicleListing.objects.filter(Q(owner=request.user) | Q(business__owner=request.user) | Q(business__memberships__user=request.user, business__memberships__status="active", business__memberships__can_manage_listings=True)).values("pk")
+    listings = VehicleListing.objects.filter(managed_listing_q(request.user)).values("pk")
     start = timezone.now() - timedelta(days=30)
     events = ListingActivity.objects.filter(listing_id__in=listings, created_at__gte=start)
     days = list(events.annotate(day=TruncDate("created_at")).values("day").annotate(views=Count("pk", filter=Q(kind="view")), contacts=Count("pk", filter=Q(kind="contact"))).order_by("day"))
     return Response({"days": days, "since": start, "totals": events.aggregate(views=Count("pk", filter=Q(kind="view")), contacts=Count("pk", filter=Q(kind="contact")))})
 
 
-class CaseViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, GenericViewSet):
+class CaseViewSet(PrivateCaseListMixin, mixins.CreateModelMixin, mixins.ListModelMixin, GenericViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = Pages
     serializer_class = CaseSerializer
 
     def get_queryset(self):
-        return OrganizationCase.objects.filter(requester=self.request.user)
+        return filter_cases(OrganizationCase.objects.filter(requester=self.request.user), self.request.query_params, reviewer=False)
 
     def perform_create(self, serializer):
         serializer.save(requester=self.request.user)
 
 
-class OrganizationViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, GenericViewSet):
+class OrganizationViewSet(PrivateCaseListMixin, mixins.ListModelMixin, mixins.UpdateModelMixin, GenericViewSet):
     permission_classes = [IsOrganization]
     pagination_class = Pages
     queryset = OrganizationCase.objects.select_related("requester")
     http_method_names = ["get", "patch", "head", "options"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        return filter_cases(queryset, self.request.query_params, reviewer=True) if self.action == 'list' else queryset
 
     def get_serializer_class(self):
         return CaseReviewSerializer if self.action == "partial_update" else CaseReviewerListSerializer
@@ -248,13 +287,17 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.UpdateModelMixin, Generi
     @action(detail=False, methods=["get"])
     def businesses(self, request):
         # Only fields required to review business records, not owner identities/documents.
-        query = BusinessProfile.objects.order_by("-pk").values("id", "name", "city", "verification_status", "license_number", "license_issuer", "license_expires_at")
-        return self.get_paginated_response(self.paginate_queryset(query))
+        from .organization_directory import businesses
+        response = self.get_paginated_response(self.paginate_queryset(businesses(request.query_params)))
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
     @action(detail=False, methods=["get"])
     def listings(self, request):
-        query = VehicleListing.objects.filter(status="active").order_by("-pk").values("id", "brand_name", "model_name", "city", "free_zone", "status")
-        return self.get_paginated_response(self.paginate_queryset(query))
+        from .organization_directory import listings
+        response = self.get_paginated_response(self.paginate_queryset(listings(request.query_params)))
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
 
 class PermitViewSet(EditorViewSet):

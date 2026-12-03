@@ -20,7 +20,7 @@ from django.db.models import Max
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import AccessToken
+from apps.accounts.tokens import AccessToken
 
 from apps.accounts.models import User
 from apps.catalog.models import VehicleListing

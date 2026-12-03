@@ -16,7 +16,7 @@ x-test-environment: &test-environment
   OTP_MAX_VERIFY_ATTEMPTS: "5"
   OTP_MAX_REQUESTS_PER_HOUR: "5"
   OTP_CONSOLE_MODE: "1"
-  CORS_ALLOWED_ORIGINS: http://localhost:3000
+  CORS_ALLOWED_ORIGINS: http://localhost:3000,http://localhost:3004
   CSRF_TRUSTED_ORIGINS: http://localhost:3000
   REFERRAL_REWARD_VALUE: "500000"
 

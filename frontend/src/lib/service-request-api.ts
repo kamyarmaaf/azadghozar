@@ -1,4 +1,5 @@
-import { API_BASE_URL, apiRequest, getAccessToken } from '@/lib/api';
+import { API_BASE_URL, apiRequest, getAccessToken, getAuthSessionVersion, getRealtimeAccessToken } from '@/lib/api';
+import { withRequestTimeout } from '@/lib/request-timeout';
 import type { CursorPage } from '@/lib/business-api';
 
 export const serviceRequestNames = {
@@ -25,6 +26,7 @@ export type ServiceRequestStatus =
 export type ServiceRequestPriority = 'normal' | 'high' | 'urgent';
 
 export interface ServiceRequestRecord {
+  report_attachments?: ReportAttachment[];
   id: string;
   service_type: ServiceRequestType;
   service_type_label: string;
@@ -57,7 +59,7 @@ export interface ExpertOption {
 
 export type ServiceRequestTrackingResult = Pick<ServiceRequestRecord,
   'id' | 'service_type_label' | 'status' | 'status_label' | 'scheduled_for' | 'admin_note' | 'created_at' | 'updated_at'
->;
+> & { report_available: boolean; guest_report_allowed: boolean };
 
 export function trackServiceRequest(trackingCode: string, phone: string, signal?: AbortSignal) {
   return apiRequest<ServiceRequestTrackingResult>('/service-requests/track/', {
@@ -174,6 +176,7 @@ export async function fetchExpertOptions(nextUrl?: string | null, signal?: Abort
 }
 
 export function fetchExpertServiceRequests(input: {
+  query?: string;
   status?: ServiceRequestStatus;
   nextUrl?: string | null;
   signal?: AbortSignal;
@@ -185,6 +188,7 @@ export function fetchExpertServiceRequests(input: {
   }
   const params = new URLSearchParams({ page_size: '20' });
   if (input.status) params.set('status', input.status);
+  if (input.query?.trim()) params.set('q', input.query.trim());
   return apiRequest(`/service-requests/expert/?${params.toString()}`, {
     authenticated: true, signal: input.signal,
   });
@@ -194,11 +198,37 @@ export function updateExpertServiceRequest(
   id: string,
   status: 'in_progress' | 'completed',
   expertNote: string,
+  files: File[] = [],
 ): Promise<ServiceRequestRecord> {
+  const body = new FormData();
+  body.set('status', status); body.set('expert_note', expertNote);
+  files.forEach(file => body.append('files', file));
   return apiRequest(`/service-requests/expert/${encodeURIComponent(id)}/`, {
     method: 'PATCH',
     authenticated: true,
-    body: JSON.stringify({ status, expert_note: expertNote }),
+    body: files.length ? body : JSON.stringify({ status, expert_note: expertNote }),
   });
+}
+
+export interface ExpertSummary { total: number; assigned: number; in_progress: number; completed: number }
+export function fetchExpertSummary(signal?: AbortSignal) {
+  return apiRequest<ExpertSummary>('/service-requests/expert/summary/', { authenticated: true, signal, cache: 'no-store' });
+}
+export interface ReportAttachment { id: string; original_name: string; content_type: string; size: number; created_at: string }
+export async function downloadReportAttachment(requestId: string, file: ReportAttachment) {
+  const session = getAuthSessionVersion();
+  let token = await getRealtimeAccessToken();
+  if (!token || session !== getAuthSessionVersion()) throw new Error('دوباره وارد حساب شوید.');
+  const send = () => withRequestTimeout(async signal => {
+    const response = await fetch(`${API_BASE_URL}/service-requests/${encodeURIComponent(requestId)}/report-attachments/${encodeURIComponent(file.id)}/`, { signal, cache: 'no-store', headers: { Authorization: `Bearer ${token}` } });
+    return { response, blob: response.ok ? await response.blob() : null };
+  }, 30000);
+  let result = await send();
+  if (result.response.status === 401) { token = await getRealtimeAccessToken(true); if (!token || session !== getAuthSessionVersion()) throw new Error('نشست شما منقضی شده است.'); result = await send(); }
+  if (session !== getAuthSessionVersion()) throw new Error('حساب کاربری تغییر کرده است.');
+  if (!result.blob) throw new Error('دریافت پیوست انجام نشد.');
+  const url = URL.createObjectURL(result.blob), link = document.createElement('a');
+  link.href = url; link.download = file.original_name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 

@@ -4,6 +4,7 @@
 !.env.local.example
 
 .next/
+out/
 node_modules/
 coverage/
 *.tsbuildinfo
@@ -16,4 +17,13 @@ coverage/
 .next-dashboard-check/
 .next-content-seo-audit/
 .next-mobile-audit/
+.next-smart-audit/
+.next-business-filter-audit/
+.next-expert-audit/
+.next-jobs-audit/
+.next-org-directory-audit/
+.next-public-404-export/
+.next-personal-indexing-export/
+.next-phone-change-export/
+.next-privacy-export/
 artifacts/

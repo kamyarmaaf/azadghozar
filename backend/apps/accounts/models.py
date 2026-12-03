@@ -6,6 +6,7 @@ from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Trim, Upper
+from django.utils.crypto import salted_hmac
 
 
 REFERRAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -36,6 +37,7 @@ def profile_photo_upload_to(instance, filename: str) -> str:
 
 
 class User(AbstractUser):
+    access_revision = models.PositiveIntegerField(default=0, editable=False)
     class Role(models.TextChoices):
         BUYER = "buyer", "خریدار"
         SELLER = "seller", "فروشنده شخصی"
@@ -219,6 +221,12 @@ class User(AbstractUser):
                 }
         super().save(*args, **kwargs)
 
+    def _get_session_auth_hash(self, secret=None):
+        original = super()._get_session_auth_hash(secret=secret)
+        if self.access_revision == 0:
+            return original
+        return salted_hmac('accounts.User.access_revision', f'{original}:{self.access_revision}', secret=secret, algorithm='sha256').hexdigest()
+
     def __str__(self) -> str:
         return self.display_name
 
@@ -228,6 +236,10 @@ class OtpChallenge(models.Model):
         SIGNUP = "signup", "ثبت‌نام"
         LOGIN = "login", "ورود"
         PASSWORD_RESET = "password_reset", "بازیابی رمز"
+        SERVICE_REPORT = "service_report", "دریافت گزارش خدمات"
+        PHONE_CHANGE_CURRENT = "phone_change_current", "تأیید شماره فعلی"
+        PHONE_CHANGE_NEW = "phone_change_new", "تأیید شماره جدید"
+        PRIVACY_REQUEST = "privacy_request", "تأیید درخواست اطلاعات حساب"
 
     phone_number = models.CharField(max_length=16)
     purpose = models.CharField(
@@ -429,3 +441,116 @@ class ReferralPointEntry(models.Model):
             ),
         ]
         indexes = [models.Index(fields=("user", "-id"), name="account_point_history_idx")]
+
+
+class PointRedemption(models.Model):
+    class Kind(models.TextChoices):
+        BOOST = 'boost', 'یک بوست آگهی'
+        LISTING_CREDIT = 'listing_credit', 'یک اعتبار اضافه ثبت آگهی'
+
+    id = models.BigAutoField(primary_key=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='point_redemptions')
+    request_id = models.UUIDField()
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    cost = models.PositiveIntegerField()
+    listing = models.ForeignKey('catalog.VehicleListing', null=True, blank=True, on_delete=models.SET_NULL)
+    listing_label = models.CharField(max_length=250, blank=True)
+    target_listing_id = models.PositiveBigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-id']
+        indexes = [models.Index(fields=['user', '-id'], name='point_redemption_user_idx')]
+        constraints = [models.UniqueConstraint(fields=['user', 'request_id'], name='point_redemption_request_unique'),
+            models.CheckConstraint(condition=Q(cost__gt=0), name='point_redemption_cost_positive')]
+
+
+class PointListingCredit(models.Model):
+    """A personal, non-transferable extra listing; requires an active base plan."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='point_listing_credits')
+    redemption = models.OneToOneField(PointRedemption, on_delete=models.CASCADE, related_name='credit')
+    listing = models.OneToOneField('catalog.VehicleListing', null=True, blank=True, on_delete=models.SET_NULL, related_name='point_credit')
+    consumed = models.BooleanField(default=False)
+    free_period = models.ForeignKey('catalog.FreeListingPeriod', null=True, blank=True, on_delete=models.SET_NULL)
+    gallery_cycle = models.ForeignKey('businesses.GalleryCycle', null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'consumed'], name='point_credit_user_idx')]
+
+
+class AuthSession(models.Model):
+    """One login's JWT family; never persist the raw access/refresh tokens."""
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='auth_sessions')
+    refresh_jti = models.CharField(max_length=255, unique=True, editable=False)
+    auth_hash = models.CharField(max_length=64, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'revoked_at'], name='auth_session_user_state')]
+
+
+class PhoneNumberChange(models.Model):
+    """A short-lived, account/session-bound phone change; never stores plain OTPs."""
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='phone_number_changes')
+    session = models.ForeignKey(AuthSession, on_delete=models.CASCADE, related_name='phone_number_changes')
+    old_phone = models.CharField(max_length=16, blank=True)
+    new_phone = models.CharField(max_length=16)
+    current_verified_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', '-created_at'], name='phone_change_user_created')]
+
+
+class PrivacyRequest(models.Model):
+    class Kind(models.TextChoices):
+        EXPORT = 'export', 'دریافت اطلاعات شخصی'
+        DELETION = 'deletion', 'درخواست حذف حساب'
+
+    class Status(models.TextChoices):
+        VERIFYING = 'verifying', 'منتظر تأیید شماره'
+        PENDING = 'pending', 'ثبت‌شده'
+        REVIEWING = 'reviewing', 'در حال بررسی'
+        APPROVED = 'approved', 'تأیید درخواست؛ منتظر اجرای حذف'
+        REJECTED = 'rejected', 'ردشده'
+        CANCELLED = 'cancelled', 'لغوشده'
+        READY = 'ready', 'آماده دریافت'
+        EXPIRED = 'expired', 'منقضی‌شده'
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='privacy_requests')
+    session = models.ForeignKey(AuthSession, on_delete=models.SET_NULL, null=True)
+    client_request_id = models.UUIDField()
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.VERIFYING)
+    phone_number = models.CharField(max_length=16)
+    reason = models.TextField(max_length=1000, blank=True)
+    reply = models.TextField(max_length=2000, blank=True)
+    expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)
+    downloaded_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        indexes = [models.Index(fields=['user', '-created_at', '-id'], name='privacy_user_feed_idx'), models.Index(fields=['kind', 'status', '-created_at'], name='privacy_queue_idx')]
+        constraints = [models.UniqueConstraint(fields=['user', 'client_request_id'], name='privacy_request_replay_unique'), models.UniqueConstraint(fields=['user'], condition=Q(kind='deletion', status__in=['verifying', 'pending', 'reviewing', 'approved']), name='privacy_one_open_deletion')]
+
+
+class PrivacyRequestEvent(models.Model):
+    request = models.ForeignKey(PrivacyRequest, on_delete=models.CASCADE, related_name='events')
+    status = models.CharField(max_length=12, choices=PrivacyRequest.Status.choices)
+    message = models.TextField(max_length=2000, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']

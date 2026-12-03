@@ -3,19 +3,23 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import ts from 'typescript';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-test('admin moderation queue fetches bounded pages and exposes navigation', () => {
-  const page = readFileSync(join(root, 'src/components/pages/AdminDashboardPage.tsx'), 'utf8');
-  const api = readFileSync(join(root, 'src/lib/listing-api.ts'), 'utf8');
-  assert.match(page, /fetchAdminPendingListings\(\{ nextUrl, signal: controller\.signal \}\)/);
-  assert.match(page, /setListingNext\(response\.next\)/);
-  assert.match(page, /setListingPrevious\(response\.previous\)/);
-  assert.match(api, /cursor\.origin !== base\.origin/);
-  assert.match(page, /صفحهٔ بعد/);
-  assert.doesNotMatch(page, /setListingsCount|listingsPage/);
-  assert.doesNotMatch(page, /pageSize: 100/);
+test('admin preview queue keeps cancellable same-origin cursor reads', async () => {
+  const calls = [], exports = {};
+  const source = readFileSync(join(root, 'src/lib/listing-api.ts'), 'utf8');
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(compiled, { exports, URL, require: name => name === '@/lib/api' ? {
+    API_BASE_URL: 'http://localhost:8000/api/v1', apiRequest: async (path, options) => { calls.push({ path, ...options }); return { results: [], next: null, previous: null }; },
+  } : {} });
+  const signal = new AbortController().signal;
+  await exports.fetchAdminPendingListings({ nextUrl: 'http://localhost:8000/api/v1/catalog/listings/pending-queue/?cursor=next', signal });
+  assert.equal(calls.length, 1); assert.equal(calls[0].path, '/catalog/listings/pending-queue/?cursor=next');
+  assert.equal(calls[0].authenticated, true); assert.equal(calls[0].signal, signal);
+  assert.throws(() => exports.fetchAdminPendingListings({ nextUrl: 'https://unrelated.invalid/api/v1/catalog/listings/pending-queue/' }), /نشانی صفحهٔ صف/);
 });
 
 test('admin can classify an approved listing as regular, instant, or special', () => {

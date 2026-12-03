@@ -1,0 +1,12 @@
+.article-editor { --baseBase: #fff; --baseText: #183b56; color: #183b56; border: 1px solid #e6e1d9; border-radius: 12px; font-family: inherit; max-width: 100%; }
+.article-editor-content { min-height: 340px; padding: 18px; direction: rtl; text-align: right; line-height: 2; overflow-wrap: anywhere; }
+.article-editor-content h2 { font-size: 1.4rem; font-weight: 700; margin-block: 1rem; }
+.article-editor-content h3, .article-editor-content h4 { font-weight: 700; margin-block: .8rem; }
+.article-editor-content p { margin-block: .75rem; }
+.article-editor-content ul { list-style: disc; padding-inline-start: 1.5rem; }
+.article-editor-content ol { list-style: decimal; padding-inline-start: 1.5rem; }
+.article-editor-content img { max-width: 100%; height: auto; }
+.article-editor [role="toolbar"] { flex-wrap: wrap; height: auto; border-radius: 12px 12px 0 0; gap: 4px; }
+.article-editor [role="dialog"] { direction: rtl; max-width: min(94vw, 540px); max-height: 85dvh; overflow-y: auto; font-family: inherit; }
+.article-editor [role="dialog"] input { max-width: 100%; }
+.article-editor [role="dialog"] button { cursor: pointer; }

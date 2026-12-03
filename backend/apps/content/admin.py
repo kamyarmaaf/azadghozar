@@ -1,4 +1,5 @@
 from django import forms
+from django.db import models
 from django.contrib import admin
 from django.utils import timezone
 from django.core.files.uploadedfile import UploadedFile
@@ -66,6 +67,7 @@ class SupportConversationAdmin(admin.ModelAdmin):
 
 
 class EducationalVideoAdminForm(forms.ModelForm):
+    canonical_url = EducationalVideo._meta.get_field('canonical_url').formfield(assume_scheme='https')
     class Meta:
         model = EducationalVideo
         fields = "__all__"
@@ -106,7 +108,7 @@ class EducationalVideoAdmin(admin.ModelAdmin):
         "sort_order",
         "published_at",
     )
-    list_filter = ("is_published", "category", "published_at")
+    list_filter = ("is_published", "is_archived", "category", "published_at")
     search_fields = ("title", "description", "author")
     list_editable = ("is_published", "sort_order")
     readonly_fields = ("view_count", "created_at", "updated_at")
@@ -124,7 +126,7 @@ class FrequentlyAskedQuestionAdmin(admin.ModelAdmin):
         "sort_order",
         "updated_at",
     )
-    list_filter = ("is_published", "category")
+    list_filter = ("is_published", "is_archived", "category")
     search_fields = ("question", "answer")
     list_editable = ("is_published", "sort_order")
     readonly_fields = ("created_at", "updated_at")
@@ -132,6 +134,7 @@ class FrequentlyAskedQuestionAdmin(admin.ModelAdmin):
 
 
 class ArticleAdminForm(forms.ModelForm):
+    canonical_url = Article._meta.get_field('canonical_url').formfield(assume_scheme='https')
     class Meta:
         model = Article
         fields = "__all__"
@@ -163,7 +166,7 @@ class ArticleAdmin(admin.ModelAdmin):
         "sort_order",
         "published_at",
     )
-    list_filter = ("is_published", "category", "published_at")
+    list_filter = ("is_published", "is_archived", "category", "published_at")
     search_fields = ("title", "summary", "content", "author")
     list_editable = ("is_published", "sort_order")
     readonly_fields = ("view_count", "created_at", "updated_at")
@@ -265,6 +268,7 @@ class AboutPageAdmin(admin.ModelAdmin):
 
 @admin.register(ContactPage)
 class ContactPageAdmin(admin.ModelAdmin):
+    formfield_overrides = {models.URLField: {'assume_scheme': 'https'}}
     list_display = ("title", "phone", "email", "is_published", "updated_at")
     list_editable = ("is_published",)
     readonly_fields = ("created_at", "updated_at")

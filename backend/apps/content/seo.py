@@ -3,22 +3,27 @@ import re
 from urllib.parse import unquote, urljoin
 
 from django.http import Http404
-from django.utils import timezone
 from django.utils.html import strip_tags
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Article, EducationalVideo
+from .publication import public_content_q
+
+
+def is_seo_detail_path(path):
+    return bool(re.fullmatch(r'/(magazine|blog|videos|cars|galleries|agencies|dealerships|brands|auctions)/[^/]+/?', path))
 
 
 def content_seo(request, path):
     match = re.fullmatch(r'/(magazine|blog|videos)/([^/]+)/?', path)
     if not match:
-        raise Http404
+        from .marketplace_seo import marketplace_seo
+        return marketplace_seo(request, path)
     is_video = match[1] == 'videos'
     model = EducationalVideo if is_video else Article
-    item = model.objects.defer('content').filter(slug=unquote(match[2]), is_published=True, published_at__lte=timezone.now()).first()
+    item = model.objects.defer('content').filter(public_content_q(), slug=unquote(match[2])).first()
     if item is None:
         raise Http404
     route = f"/{'videos' if is_video else 'magazine'}/{item.slug}"
@@ -68,7 +73,7 @@ def content_seo(request, path):
 
 
 def absolute_seo(data, origin):
-    url_keys = {'url', '@id', 'mainEntityOfPage', 'item', 'image', 'thumbnailUrl', 'contentUrl', 'canonical', 'og_image'}
+    url_keys = {'url', '@id', 'mainEntityOfPage', 'item', 'image', 'logo', 'thumbnailUrl', 'contentUrl', 'canonical', 'og_image'}
     def resolve(value, key=''):
         if isinstance(value, dict):
             return {k: resolve(v, k) for k, v in value.items()}
@@ -86,4 +91,5 @@ class ContentSeoAPIView(APIView):
     def get(self, request):
         response = Response(content_seo(request, request.query_params.get('path', '')))
         response['X-Robots-Tag'] = 'noindex'
+        response['Cache-Control'] = 'no-store'
         return response

@@ -68,6 +68,7 @@ def serialize_topup(topup):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def wallet_detail(request):
+    from apps.businesses.models import GalleryPurchase
     wallet, _ = Wallet.objects.get_or_create(user=request.user)
     held = held_amount(wallet)
     return Response({
@@ -77,6 +78,7 @@ def wallet_detail(request):
         "gateways": [serialize_gateway(item) for item in PaymentGateway.objects.filter(enabled=True)]
         if settings.WALLET_SANDBOX_ENABLED else [],
         "topups": [serialize_topup(item) for item in wallet.topups.select_related("gateway")[:15]],
+        "purchases": [{'id': p.pk, 'kind': p.kind, 'tier': p.tier, 'term_months': p.plan.term_months, 'amount': str(p.amount), 'created_at': p.created_at} for p in GalleryPurchase.objects.filter(user=request.user).select_related('plan').order_by('-id')[:15]],
     })
 
 

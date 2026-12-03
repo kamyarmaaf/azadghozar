@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,9 +27,12 @@ function BusinessProfileEditor() {
   const [attempt, setAttempt] = useState(0);
   const lock = useRef(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
+  if (useInputsChanged([attempt])) {
+      setLoading(true);
+  }
   useEffect(() => {
     let active = true;
-    setLoading(true);
+
     fetchMyBusiness().then(result => {
       if (active) { setProfile(result); setForm(businessToForm(result)); setMessage(null); }
     }).catch(error => { if (active) setMessage({ error: true, text: error instanceof Error ? error.message : 'دریافت اطلاعات انجام نشد.' }); })

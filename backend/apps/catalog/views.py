@@ -1,5 +1,6 @@
 from typing import cast
 from uuid import UUID
+from .listing_plans import require_period, current_period, attach_period
 
 from django.db import IntegrityError, transaction
 from django.db.models import (
@@ -7,6 +8,7 @@ from django.db.models import (
     Sum,
     Case,
     Count,
+    Exists,
     F,
     IntegerField,
     OuterRef,
@@ -18,8 +20,9 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.decorators import action
 from rest_framework import mixins
@@ -41,10 +44,18 @@ from apps.catalog.models import (
 )
 from apps.catalog.pagination import (
     AdminPendingListingPagination,
+    AdminManagedListingPagination,
     CatalogPagination,
     ComparisonCandidatePagination,
+    FavoritePagination,
 )
 from apps.catalog.permissions import IsListingOwnerOrReadOnly, IsStaffOrReadOnly
+from apps.catalog.access import can_manage_listing, managed_listing_q
+from apps.catalog.visibility import public_listing_q
+from apps.catalog.auction_listing_lock import require_unbid_listing, with_auction_edit_lock
+from apps.catalog.publication import approve_listing
+from apps.catalog.listing_lifetime import require_unexpired_publication
+from apps.catalog.listing_moderation import require_listing_version, stop_listing, requeue_listing, unsettled_auctions
 from apps.catalog.selectors import (
     get_brands_queryset,
     get_vehicle_models_queryset,
@@ -52,6 +63,7 @@ from apps.catalog.selectors import (
 )
 from apps.catalog.serializers import (
     AdminPendingListingSerializer,
+    AdminManagedListingSerializer,
     BrandSerializer,
     BodyTypeSerializer,
     ListingFavoriteSerializer,
@@ -81,10 +93,41 @@ def listing_brand_filter(values):
     return result
 
 
+class CatalogEditConflict(APIException):
+    status_code = 409
+    default_detail = 'این رکورد هم‌زمان ویرایش شده است؛ اطلاعات تازه را دریافت کنید.'
+
+
 class CatalogModelViewSet(ModelViewSet):
     permission_classes = (IsStaffOrReadOnly,)
     pagination_class = CatalogPagination
     lookup_field = "slug"
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if self.action != 'list':
+            return queryset
+        query = self.request.query_params.get('q', '').strip()
+        if len(query) > 100 or len(query.split()) > 8:
+            raise ValidationError({'q': 'جست‌وجو حداکثر ۱۰۰ نویسه و ۸ واژه باشد.'})
+        active = self.request.query_params.get('active', '')
+        if active:
+            if active not in ('true', 'false'):
+                raise ValidationError({'active': 'وضعیت باید فعال یا غیرفعال باشد.'})
+            queryset = queryset.filter(is_active=active == 'true')
+        ordering = self.request.query_params.get('ordering', '')
+        if ordering:
+            if ordering not in ('newest', 'oldest', 'display'):
+                raise ValidationError({'ordering': 'ترتیب فهرست معتبر نیست.'})
+            if ordering != 'display':
+                queryset = queryset.order_by('-id' if ordering == 'newest' else 'id')
+        return queryset
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        if request.user.is_authenticated and request.user.is_staff:
+            response['Cache-Control'] = 'private, no-store'
+        return response
 
     def _include_inactive(self) -> bool:
         return bool(
@@ -104,6 +147,20 @@ class CatalogModelViewSet(ModelViewSet):
     def perform_update(self, serializer) -> None:
         try:
             with transaction.atomic():
+                current = type(serializer.instance).objects.select_for_update().get(pk=serializer.instance.pk)
+                expected = self.request.data.get('expected_updated_at')
+                if expected is not None:
+                    try:
+                        parsed = parse_datetime(str(expected))
+                    except (ValueError, TypeError):
+                        parsed = None
+                    if parsed is None or timezone.is_naive(parsed):
+                        raise ValidationError({'expected_updated_at': 'نسخهٔ رکورد معتبر نیست.'})
+                    if parsed != current.updated_at:
+                        raise CatalogEditConflict()
+                from .catalog_editing import protect_catalog_update
+                protect_catalog_update(current, serializer.validated_data)
+                serializer.instance = current
                 serializer.save()
         except IntegrityError as exc:
             raise ValidationError(
@@ -187,6 +244,9 @@ class BodyTypeViewSet(CatalogModelViewSet):
         queryset = self.queryset
         if not self._include_inactive():
             queryset = queryset.filter(is_active=True)
+        query = self.request.query_params.get('q', '').strip()
+        if query:
+            queryset = queryset.filter(name__icontains=query)
         return queryset
 
 
@@ -218,6 +278,9 @@ class VehicleListingViewSet(ModelViewSet):
     def perform_destroy(self, instance):
         try:
             with transaction.atomic():
+                if instance.business_id:
+                    BusinessProfile.objects.select_for_update().get(pk=instance.business_id)
+                self.check_object_permissions(self.request, instance)
                 super().perform_destroy(instance)
         except ProtectedError as exc:
             if instance.auctions.exists():
@@ -229,12 +292,7 @@ class VehicleListingViewSet(ModelViewSet):
 
     @staticmethod
     def _managed_listings(queryset, user):
-        managed_businesses = BusinessMembership.objects.filter(
-            user=user,
-            status=BusinessMembership.Status.ACTIVE,
-            can_manage_listings=True,
-        ).values("business_id")
-        return queryset.filter(Q(owner=user) | Q(business_id__in=managed_businesses))
+        return queryset.filter(managed_listing_q(user))
 
     @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated], url_path="mine-summary")
     def mine_summary(self, request):
@@ -242,8 +300,8 @@ class VehicleListingViewSet(ModelViewSet):
         queryset = self._managed_listings(VehicleListing.objects.all(), request.user)
         return Response(queryset.aggregate(
             total=Count("pk"),
-            active=Count("pk", filter=Q(status=VehicleListing.Status.ACTIVE)),
-            pending=Count("pk", filter=Q(status=VehicleListing.Status.PENDING)),
+            active=Count("pk", filter=(Q(status=VehicleListing.Status.ACTIVE) & (Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())))),
+            pending=Count("pk", filter=(Q(status=VehicleListing.Status.PENDING) & (Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())))),
             views=Coalesce(Sum("view_count"), 0),
             average_price=Avg("price"),
         ))
@@ -315,6 +373,7 @@ class VehicleListingViewSet(ModelViewSet):
             queryset = VehicleListing.objects.select_related(
                 "owner", "business"
             ).prefetch_related("images")
+            queryset = with_auction_edit_lock(queryset)
         user = self.request.user
         mine = self.request.query_params.get("mine") == "true"
         if mine:
@@ -324,18 +383,12 @@ class VehicleListingViewSet(ModelViewSet):
         elif user.is_authenticated and user.is_staff:
             pass
         elif user.is_authenticated:
-            accessible_businesses = BusinessMembership.objects.filter(
-                user=user,
-                status=BusinessMembership.Status.ACTIVE,
-                can_manage_listings=True,
-            ).values("business_id")
             queryset = queryset.filter(
-                Q(status=VehicleListing.Status.ACTIVE)
-                | Q(owner=user)
-                | Q(business_id__in=accessible_businesses)
+                public_listing_q()
+                | managed_listing_q(user)
             )
         else:
-            queryset = queryset.filter(status=VehicleListing.Status.ACTIVE)
+            queryset = queryset.filter(public_listing_q())
 
         query = self.request.query_params.get("q", "").strip()[:100]
         for term in query.split()[:8]:
@@ -486,8 +539,12 @@ class VehicleListingViewSet(ModelViewSet):
                 "is_instant_sale",
                 "is_special_sale",
                 "is_inspected",
+                "pinned_until",
                 "created_at",
             )
+        if self.request.query_params.get("ordering", "newest") == "newest" and not mine:
+            queryset = queryset.alias(feed_at=Coalesce("boosted_at", "created_at"))
+            ordering = ("-feed_at", "-id")
         return queryset.order_by(*(ordering or ("-created_at", "-id")))
 
     @transaction.atomic
@@ -501,22 +558,32 @@ class VehicleListingViewSet(ModelViewSet):
             User.objects.select_for_update().get(pk=request.user.pk)
             existing = VehicleListing.objects.filter(owner=request.user, client_submission_id=key).first()
             if existing:
+                if not can_manage_listing(request.user, existing):
+                    raise PermissionDenied("دسترسی مدیریت این آگهی دیگر فعال نیست.")
                 return Response(self.get_serializer(existing).data, status=status.HTTP_200_OK)
+        self.plan_period = require_period(request.user)
         self.submission_key = key or None
         return super().create(request, *args, **kwargs)
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        VehicleListing.objects.select_for_update().get(pk=instance.pk)
+        require_unbid_listing(instance.pk)
+        if not request.user.is_staff:
+            require_unexpired_publication(instance)
+            period = require_period(instance.owner, instance)
+            attach_period(period, instance)
+        # Entitlement checks may wait for another transaction; do not keep a
+        # team permission that was revoked while this request was waiting.
+        self.check_object_permissions(request, instance)
+        locked = VehicleListing.objects.select_for_update().get(pk=instance.pk)
+        require_unbid_listing(instance.pk)
+        if not request.user.is_staff:
+            # The deadline may pass while entitlement waits on another request.
+            require_unexpired_publication(locked)
         return super().update(request, *args, **kwargs)
 
     def perform_create(self, serializer) -> None:
-        allowed_roles = {
-            User.Role.SELLER,
-            User.Role.GALLERY,
-            User.Role.AGENCY,
-        }
         user = cast(User, self.request.user)
         user_role = user.role
         business = None
@@ -534,43 +601,30 @@ class VehicleListingViewSet(ModelViewSet):
             )
             if membership is not None:
                 business = membership.business
-        if user_role not in allowed_roles and business is None:
-            raise ValidationError(
-                {
-                    "role": (
-                        "Only sellers, galleries, and agencies can "
-                        "publish vehicle listings."
-                    )
-                }
-            )
         if (
             business is not None
             and business.verification_status
             != BusinessProfile.VerificationStatus.VERIFIED
         ):
-            raise ValidationError(
-                {
-                    "business": (
-                        "Business verification must be completed before "
-                        "publishing vehicle listings."
-                    )
-                }
-            )
-        serializer.save(owner=user, business=business, client_submission_id=getattr(self, "submission_key", None))
+            # The free personal plan is available to every account; it never
+            # grants an unverified business permission to advertise as a business.
+            business = None
+        listing = serializer.save(owner=user, business=business, client_submission_id=getattr(self, "submission_key", None))
+        attach_period(self.plan_period, listing)
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
-        if instance.status == VehicleListing.Status.ACTIVE and not (
-            request.user.is_authenticated
-            and (request.user.is_staff or instance.owner_id == request.user.pk)
-        ):
+        if instance.status == VehicleListing.Status.ACTIVE and not can_manage_listing(request.user, instance):
             VehicleListing.objects.filter(pk=instance.pk).update(
                 view_count=F("view_count") + 1
             )
             instance.refresh_from_db(fields=["view_count"])
             from apps.operations.views import record_activity
             record_activity(request, instance, "view")
-        return Response(self.get_serializer(instance).data)
+        response = Response(self.get_serializer(instance).data)
+        if request.user.is_authenticated and request.user.is_staff:
+            response['Cache-Control'] = 'private, no-store'
+        return response
 
     @action(
         detail=False,
@@ -583,7 +637,7 @@ class VehicleListingViewSet(ModelViewSet):
         queryset = self._with_cover_image(
             VehicleListing.objects.filter(
                 status=VehicleListing.Status.PENDING,
-            ).select_related("owner")
+            ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).select_related("owner")
         ).only(
             "id",
             "owner_id",
@@ -591,6 +645,8 @@ class VehicleListingViewSet(ModelViewSet):
             "owner__first_name",
             "owner__last_name",
             "owner__phone_number",
+            "requested_instant_sale",
+            "custom_title",
             "brand_name",
             "model_name",
             "trim_name",
@@ -606,6 +662,51 @@ class VehicleListingViewSet(ModelViewSet):
         )
         return self.get_paginated_response(serializer.data)
 
+    @action(detail=False, methods=['get'], url_path='admin-list', permission_classes=[IsAdminUser], pagination_class=AdminManagedListingPagination)
+    def admin_list(self, request):
+        state = request.query_params.get('status', '').strip()
+        if state and state not in VehicleListing.Status.values:
+            raise ValidationError({'status': 'وضعیت آگهی معتبر نیست.'})
+        ordering = request.query_params.get('ordering', 'newest')
+        if ordering not in ('newest', 'oldest'):
+            raise ValidationError({'ordering': 'ترتیب آگهی معتبر نیست.'})
+        queryset = VehicleListing.objects.select_related('owner', 'business').only(
+            'id', 'owner_id', 'business_id', 'owner__username', 'owner__first_name',
+            'owner__last_name', 'owner__phone_number', 'business__name', 'status',
+            'requested_instant_sale', 'custom_title', 'brand_name', 'model_name', 'trim_name',
+            'production_year', 'price', 'created_at', 'updated_at', 'published_at', 'expires_at',
+            'view_count', 'rejection_reason', 'is_instant_sale', 'is_special_sale', 'city',
+        )
+        if state:
+            queryset = queryset.filter(status=state)
+        query = request.query_params.get('q', '').strip()[:100].translate(str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789'))
+        for word in query.split()[:8]:
+            matches = (Q(brand_name__icontains=word) | Q(model_name__icontains=word)
+                       | Q(trim_name__icontains=word) | Q(city__icontains=word)
+                       | Q(owner__first_name__icontains=word) | Q(owner__last_name__icontains=word)
+                       | Q(owner__username__icontains=word) | Q(owner__phone_number__icontains=word)
+                       | Q(business__name__icontains=word))
+            if word.isascii() and word.isdigit() and len(word) <= 18:
+                matches |= Q(pk=int(word))
+            queryset = queryset.filter(matches)
+        queryset = self._with_cover_image(queryset).annotate(
+            has_unsettled_auction=Exists(unsettled_auctions().filter(listing_id=OuterRef('pk'))),
+        )
+        page = self.paginate_queryset(queryset)
+        response = self.get_paginated_response(AdminManagedListingSerializer(page, many=True, context=self.get_serializer_context()).data)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
+    def stop(self, request, pk=None):
+        listing = stop_listing(pk, request.data.get('reason'), request.data.get('expected_updated_at'))
+        return Response(self.get_serializer(listing).data, headers={'Cache-Control': 'private, no-store'})
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAdminUser])
+    def requeue(self, request, pk=None):
+        listing = requeue_listing(pk, request.data.get('expected_updated_at'))
+        return Response(self.get_serializer(listing).data, headers={'Cache-Control': 'private, no-store'})
+
     @action(
         detail=False,
         methods=("get",),
@@ -614,6 +715,7 @@ class VehicleListingViewSet(ModelViewSet):
     )
     def comparison_candidates(self, request):
         queryset = VehicleListing.objects.filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
             status=VehicleListing.Status.ACTIVE
         )
         query = request.query_params.get("q", "").strip()[:100]
@@ -660,6 +762,7 @@ class VehicleListingViewSet(ModelViewSet):
         )
         queryset = self._with_cover_image(
             VehicleListing.objects.filter(
+                Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
                 status=VehicleListing.Status.ACTIVE,
                 id__in=listing_ids,
             )
@@ -708,43 +811,7 @@ class VehicleListingViewSet(ModelViewSet):
     @transaction.atomic
     def approve(self, request, pk=None):
         listing = self.get_object()
-        listing = VehicleListing.objects.select_for_update().get(pk=listing.pk)
-        if listing.status != VehicleListing.Status.PENDING:
-            raise ValidationError({"status": "این آگهی دیگر در انتظار بررسی نیست. صف را تازه کنید."})
-        campaign = request.data.get("campaign")
-        campaign_flags = {
-            "regular": (False, False),
-            "instant": (True, False),
-            "special": (False, True),
-        }
-        if campaign is not None:
-            normalized_campaign = str(campaign).strip().lower()
-            if normalized_campaign not in campaign_flags:
-                raise ValidationError(
-                    {
-                        "campaign": (
-                            "Choose regular, instant, or special."
-                        )
-                    }
-                )
-            (
-                listing.is_instant_sale,
-                listing.is_special_sale,
-            ) = campaign_flags[normalized_campaign]
-        listing.status = VehicleListing.Status.ACTIVE
-        listing.rejection_reason = ""
-        listing.published_at = timezone.now()
-        update_fields = [
-            "status",
-            "rejection_reason",
-            "published_at",
-            "updated_at",
-        ]
-        if campaign is not None:
-            update_fields.extend(
-                ["is_instant_sale", "is_special_sale"]
-            )
-        listing.save(update_fields=update_fields)
+        listing = approve_listing(listing.pk, campaign=request.data.get('campaign'), expected_updated_at=request.data.get('expected_updated_at'))
         return Response(self.get_serializer(listing).data)
 
     @action(
@@ -764,6 +831,7 @@ class VehicleListingViewSet(ModelViewSet):
             )
         listing = self.get_object()
         listing = VehicleListing.objects.select_for_update().get(pk=listing.pk)
+        require_listing_version(listing, request.data.get('expected_updated_at'))
         if listing.status != VehicleListing.Status.PENDING:
             raise ValidationError({"status": "این آگهی دیگر در انتظار بررسی نیست. صف را تازه کنید."})
         listing.status = VehicleListing.Status.REJECTED
@@ -782,8 +850,26 @@ class ListingFavoriteViewSet(
 ):
     serializer_class = ListingFavoriteSerializer
     permission_classes = (IsAuthenticated,)
-    pagination_class = CatalogPagination
+    pagination_class = FavoritePagination
     lookup_field = "listing_id"
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response['Cache-Control'] = 'private, no-store'
+        return response
+
+    @action(detail=False, methods=['get'], url_path='status')
+    def favorite_status(self, request):
+        # Check only the visible cards, never download a user's complete ID list.
+        values = request.query_params.get('ids', '').split(',')
+        if len(values) > 100 or any(not value.isascii() or not value.isdigit() or len(value) > 18 or int(value) <= 0 for value in values):
+            raise ValidationError({'ids': 'بین ۱ تا ۱۰۰ شناسهٔ معتبر خودرو بفرستید.'})
+        ids = list(dict.fromkeys(int(value) for value in values))
+        matched = ListingFavorite.objects.filter(
+            user=request.user, listing_id__in=ids,
+            listing__status=VehicleListing.Status.ACTIVE,
+        ).order_by().values_list('listing_id', flat=True)
+        return Response({'favorite_ids': list(matched)})
 
     def get_queryset(self):
         user = self.request.user

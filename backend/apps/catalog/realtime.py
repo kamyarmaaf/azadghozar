@@ -9,7 +9,7 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from channels.layers import get_channel_layer
 from django.urls import path
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from apps.accounts.authentication import SessionJWTAuthentication
 
 logger = logging.getLogger(__name__)
 CHAT_PROTOCOL = "azadgozar-chat-v1"
@@ -23,7 +23,7 @@ def user_group(user_id):
 @database_sync_to_async
 def authenticate_access_token(token):
     try:
-        auth = JWTAuthentication()
+        auth = SessionJWTAuthentication()
         validated = auth.get_validated_token(token)
         user = auth.get_user(validated)
         return user.pk, validated["exp"]

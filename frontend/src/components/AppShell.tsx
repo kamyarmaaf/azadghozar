@@ -141,7 +141,7 @@ export function AppShell() {
     </div>
   ) : <PageComponent key={protectedPage ? `${currentPage}:${pageSessionKey}` : `${currentPage}:${locationVersion}:${pageSessionKey}:${JSON.stringify(pageData)}`} />;
 
-  if (currentPage === 'newsletter-unsubscribe') return content;
+  if (currentPage === 'newsletter-unsubscribe') return <><ContentSeoHead />{content}</>;
   if (currentPage === 'admin-dashboard' && allowed) return <main dir="rtl"><ContentSeoHead />{content}</main>;
 
   return (

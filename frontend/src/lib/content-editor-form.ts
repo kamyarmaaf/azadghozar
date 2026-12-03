@@ -18,6 +18,11 @@ export function prepareContentForm(body: FormData, fields: Record<string, Conten
     if (field.type === 'integer' && value === '') body.delete(key);
     if (!editing && !field.required && value === '') body.delete(key);
   }
+  if (fields.publication_state && body.has('publication_state')) {
+    body.delete('is_published');
+    body.delete('is_archived');
+    if (body.get('publication_state') !== 'scheduled') body.delete('published_at');
+  }
   return body;
 }
 

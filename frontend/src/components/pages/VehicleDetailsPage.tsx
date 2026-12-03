@@ -1,4 +1,6 @@
 'use client';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+
 import { vehicleSpecLabel } from '@/lib/listing-api';
 import { recordContact } from '@/lib/operations-api';
 
@@ -60,16 +62,15 @@ export function VehicleDetailsPage() {
   const settings = usePublicConfiguration()?.settings;
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
   const currentUser = useAuth((state) => state.currentUser);
-  const hasHydrated = useAuth((state) => state._hasHydrated);
   const favoriteIds = useFavorites((state) => state.favoriteIds);
   const mutatingFavoriteIds = useFavorites((state) => state.mutatingIds);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
   const toggleListingFavorite = useFavorites((state) => state.toggleFavorite);
   const comparisonIds = useComparison((state) => state.selectedIds);
   const toggleComparison = useComparison((state) => state.toggle);
   const listingId = Number(pageData?.vehicleId);
   const [vehicle, setVehicle] = useState<VehicleListing | null>(null);
   const [similarVehicles, setSimilarVehicles] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses([listingId, ...similarVehicles.map(item => item.id)]);
   const [similarStatus, setSimilarStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [activeImage, setActiveImage] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -137,11 +138,6 @@ export function VehicleDetailsPage() {
     };
   }, [listingId, reloadVersion]);
 
-  useEffect(() => {
-    if (hasHydrated && isAuthenticated) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [hasHydrated, isAuthenticated, loadFavorites]);
 
   const images = useMemo(
     () => vehicle?.image_files.map((_, index) => listingImageUrl(vehicle, index)) ?? [],
@@ -228,7 +224,7 @@ export function VehicleDetailsPage() {
   }
 
 
-  const title = `${vehicle.brand_name} ${vehicle.model_name}`;
+  const title = vehicle.custom_title || `${vehicle.brand_name} ${vehicle.model_name}`;
   const phone = vehicle.contact_preference === 'chat' ? '' : vehicle.contact_number?.trim();
   const canMessage = vehicle.contact_preference !== 'phone' && vehicle.owner !== currentUser?.id;
   const managesListing = currentUser?.id === vehicle.owner || (
@@ -323,6 +319,7 @@ export function VehicleDetailsPage() {
           <SellerIdentity vehicle={vehicle} className="flex border-t border-[#E9E2D8] pt-2 text-right md:hidden" />
         </section>
 
+        {(vehicle.video || vehicle.video2) && <section className={`${surface} p-4 sm:p-6`}><h2 className="mb-4 font-bold">ویدیوهای خودرو</h2><div className="grid gap-4 sm:grid-cols-2">{[vehicle.video, vehicle.video2].filter(Boolean).map((url, index) => <video key={url} src={resolveMediaUrl(url) || undefined} controls preload="none" aria-label={`ویدیوی ${index + 1} خودرو`} className="w-full rounded-xl" />)}</div></section>}
         <div className="!mt-3 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           <section aria-label="مشخصات و امکانات خودرو" className={`${surface} min-w-0 p-4 sm:p-6`}>
             <div className="mb-4"><p className="text-[11px] font-semibold text-[#AA7650]">اطلاعات خودرو</p><h2 className="mt-1 text-lg font-black">جزئیات و مشخصات</h2></div>

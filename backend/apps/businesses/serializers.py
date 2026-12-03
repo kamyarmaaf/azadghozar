@@ -406,7 +406,8 @@ class BusinessSubscriptionCreateSerializer(serializers.Serializer):
                 {"detail": "ابتدا باید کسب‌وکار تأیید شود."}
             )
         expected_prefix = f"{business.kind}_"
-        if not validated_data["plan"].startswith(expected_prefix):
+        agency_application = business.kind == 'gallery' and validated_data['plan'].startswith('agency_')
+        if not validated_data["plan"].startswith(expected_prefix) and not agency_application:
             raise serializers.ValidationError(
                 {"plan": "پلن انتخاب‌شده با نوع کسب‌وکار سازگار نیست."}
             )

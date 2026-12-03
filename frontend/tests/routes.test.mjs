@@ -14,6 +14,45 @@ const { buildPageUrl, parseLegacyHash, parsePageLocation, dashboardSections } = 
   `data:text/javascript,${encodeURIComponent(rendered)}`
 );
 
+test('paid term and tier survive subscription and wallet reloads', () => {
+  for (const page of ['gallery-dashboard', 'agency-dashboard']) {
+    const url = new URL(buildPageUrl(page, { section: 'subscription', tier: 'pro', term: 12 }), 'http://localhost');
+    assert.deepEqual(parsePageLocation(url.pathname, url.search), { page, data: { section: 'subscription', tier: 'pro', term: 12 } });
+  }
+  const url = new URL(buildPageUrl('wallet', { amount: 7_000_000, returnTo: 'gallery-plan', tier: 'pro', term: 6 }), 'http://localhost');
+  assert.deepEqual(parsePageLocation(url.pathname, url.search), { page: 'wallet', data: { amount: 7_000_000, returnTo: 'gallery-plan', tier: 'pro', term: 6 } });
+  assert.deepEqual(parsePageLocation('/dashboard/gallery/subscription', '?tier=invalid&term=999'), { page: 'gallery-dashboard', data: { section: 'subscription' } });
+});
+
+test('private garage login return survives refresh', () => {
+  assert.equal(buildPageUrl('seller-dashboard', { section: 'subscription' }), '/dashboard/seller/subscription');
+  assert.deepEqual(parsePageLocation('/dashboard/seller/subscription'), { page: 'seller-dashboard', data: { section: 'subscription' } });
+  assert.equal(buildPageUrl('admin-dashboard', { section: 'plans' }), '/dashboard/admin/plans');
+  assert.deepEqual(parsePageLocation('/dashboard/admin/plans'), { page: 'admin-dashboard', data: { section: 'plans' } });
+  assert.equal(buildPageUrl('login', { returnTo: 'smart-id' }), '/login?return_to=smart-id');
+  assert.deepEqual(parsePageLocation('/login', '?return_to=smart-id'), { page: 'login', data: { returnTo: 'smart-id' } });
+});
+
+test('business review login returns to a known business page', () => {
+  for (const kind of ['gallery', 'agency']) {
+    const data = { returnTo: 'business-review', businessSlug: 'گالری-آزاد', kind };
+    const url = new URL(buildPageUrl('login', data), 'http://localhost');
+    assert.deepEqual(parsePageLocation(url.pathname, url.search), { page: 'login', data });
+  }
+  assert.equal(buildPageUrl('admin-dashboard', { section: 'reviews' }), '/dashboard/admin/reviews');
+  assert.equal(buildPageUrl('login', { returnTo: 'business-review', businessSlug: 'test', kind: 'https://other.example' }), '/login');
+});
+
+test('wallet shortfall survives reload and rejects invalid amounts', () => {
+  const url = buildPageUrl('wallet', { amount: 3000000, returnTo: 'gallery-plan' });
+  const parsed = new URL(url, 'http://localhost');
+  assert.deepEqual(parsePageLocation(parsed.pathname, parsed.search), { page: 'wallet', data: { amount: 3000000, returnTo: 'gallery-plan' } });
+  assert.equal(buildPageUrl('wallet', { amount: -1 }), '/wallet');
+  assert.equal(buildPageUrl('wallet', { amount: 100000001 }), '/wallet');
+  const agency = new URL(buildPageUrl('wallet', { amount: 5000000, returnTo: 'agency-plan' }), 'http://localhost');
+  assert.deepEqual(parsePageLocation(agency.pathname, agency.search), { page: 'wallet', data: { amount: 5000000, returnTo: 'agency-plan' } });
+});
+
 test('every dashboard section round trips through its own protected URL', () => {
   for (const [page, sections] of Object.entries(dashboardSections)) {
     for (const [section, slug] of Object.entries(sections)) {

@@ -176,13 +176,22 @@ export async function updateMyBusiness(input: BusinessProfileUpdate): Promise<Bu
   return normalizeBusiness(response);
 }
 
-export function fetchBusinessMembers(
-  nextUrl?: string | null,
-): Promise<CursorPage<BusinessMember>> {
-  return apiRequest<CursorPage<BusinessMember>>(
-    nextUrl ? apiPathFromPageUrl(nextUrl) : '/businesses/me/members/',
-    { authenticated: true },
-  );
+export function businessMemberCursor(link: string | null): string | null {
+  if (!link) return null;
+  const url = new URL(link, API_BASE_URL);
+  if (url.pathname !== new URL(API_BASE_URL+'/businesses/me/members/').pathname) throw new Error('نشانی صفحهٔ اعضا معتبر نیست.');
+  const cursor = url.searchParams.get('cursor');
+  if (!cursor || cursor.length > 2048) throw new Error('شناسهٔ صفحهٔ اعضا معتبر نیست.');
+  return cursor;
+}
+export async function fetchBusinessMembers(input: { cursor?: string | null; query?: string; signal?: AbortSignal } = {}): Promise<CursorPage<BusinessMember>> {
+  const params = new URLSearchParams({ page_size: '20' });
+  if (input.cursor) params.set('cursor', input.cursor);
+  if (input.query) params.set('q', input.query);
+  const data = await apiRequest<CursorPage<BusinessMember>>('/businesses/me/members/?'+params, {
+    authenticated: true, signal: input.signal, cache: 'no-store',
+  });
+  return { ...data, next: businessMemberCursor(data.next), previous: businessMemberCursor(data.previous) };
 }
 
 export function addBusinessMember(input: {

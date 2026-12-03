@@ -1,4 +1,5 @@
 "use client";
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import { useEffect, useRef, useState } from 'react';
 import { operations, type Page } from '@/lib/operations-api';
 import { useAuth } from '@/stores/auth';
@@ -46,9 +47,13 @@ export function AdminNewsletterPanel() {
     } catch { /* Ignore corrupt drafts. */ }
     return () => { mounted.current = false; };
   }, [storageKey]);
+  if (useInputsChanged([page, revision])) {
+      setLoading(true);
+      setListError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setListError('');
+
     void Promise.all([
       operations<Page<Campaign>>(`newsletter-campaigns/?page=${page}`, { signal: controller.signal }),
       operations<Readiness>('newsletter-campaigns/readiness/', { signal: controller.signal }),

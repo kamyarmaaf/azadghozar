@@ -16,6 +16,8 @@ from apps.accounts.models import User
 from apps.businesses.models import BusinessMembership
 from apps.catalog.auction_results import finalize_auction, update_deposit, update_result
 from apps.catalog.models import AuctionResult, VehicleAuction, VehicleAuctionBid, VehicleListing, VehicleListingImage
+from apps.catalog.visibility import is_public_listing, public_listing_business_q, public_listing_q
+from apps.catalog.auction_admin import create_from_request, managed_data, managed_queryset
 from apps.operations.wallet import lock_wallet, reserve_deposit
 
 MAX_AMOUNT = 10**18
@@ -32,9 +34,15 @@ SORTS = {
 
 
 def public_auctions():
+    # Expiry prevents live offers immediately, even before the expiry worker.
+    # Ended, published auctions remain discoverable for legitimate history;
+    # current business verification still applies to their public visibility.
+    history = Q(
+        ends_at__lte=Now(),
+        listing__status__in=(VehicleListing.Status.ACTIVE, VehicleListing.Status.SOLD, VehicleListing.Status.EXPIRED),
+    ) & public_listing_business_q("listing__")
     return VehicleAuction.objects.filter(
-        Q(listing__status=VehicleListing.Status.ACTIVE)
-        | Q(ends_at__lte=Now(), listing__status__in=(VehicleListing.Status.SOLD, VehicleListing.Status.EXPIRED)),
+        public_listing_q("listing__") | history,
         published=True,
     ).select_related("listing", "listing__business")
 
@@ -72,7 +80,7 @@ def minimum_bid(auction):
 
 
 def auction_status(auction, now):
-    if not auction.published or (now < auction.ends_at and auction.listing.status != VehicleListing.Status.ACTIVE):
+    if not auction.published or (now < auction.ends_at and not is_public_listing(auction.listing, now)):
         return "unpublished"
     if now >= auction.ends_at:
         return "ended"
@@ -137,7 +145,7 @@ def my_auctions(request):
     if side not in ("buying", "selling"):
         return Response({"detail": "نوع سابقهٔ مزایده نامعتبر است."}, status=400)
     user = request.user
-    queryset = account_auctions(user, side).select_related("listing", "result__winning_bid").order_by("-ends_at", "-pk")
+    queryset = account_auctions(user, side).select_related("listing__business", "result__winning_bid").order_by("-ends_at", "-pk")
     pager = AuctionPagination()
     now = timezone.now()
     items = []
@@ -225,9 +233,13 @@ def auction_detail(request, pk):
         user = request.user
         accessible = VehicleAuction.objects.filter(
             Q(pk__in=account_auctions(user, "selling").values("pk"))
-            | Q(pk__in=account_auctions(user, "buying").values("pk")),
+            | Q(pk__in=account_auctions(user, "buying").values("pk"))
+            | Q(listing__business__owner=user)
+            | Q(listing__business_id__in=BusinessMembership.objects.filter(
+                user=user, status=BusinessMembership.Status.ACTIVE,
+            ).values('business_id')),
         )
-        auction = get_object_or_404(accessible.select_related("listing").prefetch_related("listing__images"), pk=pk)
+        auction = get_object_or_404(accessible.select_related("listing__business").prefetch_related("listing__images"), pk=pk)
     now = timezone.now()
     data = serialize(auction, request, now, detail=True)
     result = None
@@ -245,32 +257,17 @@ def auction_detail(request, pk):
     return Response(data)
 
 
-@api_view(["GET"])
+@api_view(["GET", "POST"])
 @permission_classes([IsAdminUser])
 def admin_auction_list(request):
-    queryset = VehicleAuction.objects.select_related("listing", "result__winning_bid__bidder", "result__seller").order_by("-pk")
+    if request.method == 'POST':
+        return create_from_request(request)
+    queryset = managed_queryset()
     pager = AuctionPagination()
-    now = timezone.now()
-    data = []
-    for auction in pager.paginate_queryset(queryset, request):
-        result = getattr(auction, "result", None)
-        bid = result.winning_bid if result else None
-        data.append({
-            "id": auction.pk,
-            "title": f"{auction.listing.brand_name} {auction.listing.model_name}",
-            "published": auction.published,
-            "starts_at": auction.starts_at,
-            "ends_at": auction.ends_at,
-            "deposit_amount": str(auction.deposit_amount),
-            "deposit_editable": auction.starts_at > now and not auction.bid_count and not result,
-            "status": result.status if result else None,
-            "seller": (result.seller.get_full_name() or result.seller.get_username()) if result else None,
-            "winner": (bid.bidder.get_full_name() or bid.bidder.get_username()) if bid else None,
-            "winning_amount": str(bid.amount) if bid else None,
-            "buyer_confirmed": bool(result and result.buyer_confirmed_at),
-            "seller_confirmed": bool(result and result.seller_confirmed_at),
-        })
-    return pager.get_paginated_response(data)
+    data = [managed_data(auction, request) for auction in pager.paginate_queryset(queryset, request)]
+    response = pager.get_paginated_response(data)
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 class AdminAuctionChange(serializers.Serializer):
@@ -354,12 +351,16 @@ def auction_bid(request, pk):
 
     try:
         with transaction.atomic():
+            current_listing = VehicleListing.objects.select_for_update().get(pk=listing.pk)
+            if current_listing.updated_at != listing.updated_at:
+                return Response({'detail': 'اطلاعات خودرو تغییر کرده است. جزئیات مزایده را دوباره بررسی کنید.'}, status=409)
             wallet = lock_wallet(user) if auction.deposit_amount else None
             if connection.features.has_select_for_update:
                 VehicleAuction.objects.select_for_update().filter(pk=pk).first()
             # The conditional update serializes competing bids and rejects stale minimums.
             updated = VehicleAuction.objects.filter(
-                pk=pk, published=True, listing__status=VehicleListing.Status.ACTIVE, result__isnull=True,
+                public_listing_q("listing__"),
+                pk=pk, published=True, result__isnull=True,
                 starts_at__lte=Now(), ends_at__gt=Now(), start_price=auction.start_price,
                 min_increment=auction.min_increment, highest_bid=auction.highest_bid,
                 deposit_amount=auction.deposit_amount,

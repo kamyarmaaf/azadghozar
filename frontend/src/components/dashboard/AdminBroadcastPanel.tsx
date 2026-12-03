@@ -1,5 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from 'react';
+import { useBrowserValue } from '@/hooks/use-browser-value';
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { operations, type Page } from '@/lib/operations-api';
 import { useAuth } from '@/stores/auth';
 import { Button } from '@/components/ui/button';
@@ -29,22 +31,26 @@ export function AdminBroadcastPanel() {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
   const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
-      if (saved && typeof saved.title === 'string' && saved.title.length <= 250) {
-        draft.current = { title: saved.title, key: typeof saved.key === 'string' ? saved.key : null };
-        setTitle(saved.title);
-      }
-    } catch { /* An unavailable draft store does not block sending. */ }
-    return () => previewController.current?.abort();
-  }, [storageKey]);
+  const savedDraft = useBrowserValue(() => { try { return sessionStorage.getItem(storageKey) || ''; } catch { return ''; } }, '');
+  const storedDraft = useMemo(() => {
+    try { const saved = JSON.parse(savedDraft || 'null'); if (saved && typeof saved.title === 'string' && saved.title.length <= 250) return { title: saved.title, key: typeof saved.key === 'string' ? saved.key : null }; } catch { /* Optional persistence. */ }
+    return { title: '', key: null };
+  }, [savedDraft]);
+  if (useInputsChanged([storedDraft])) {
+      setTitle(storedDraft.title);
+  }
+  useEffect(() => { draft.current = storedDraft; }, [storedDraft]);
+  useEffect(() => () => previewController.current?.abort(), []);
   function saveDraft() {
     try { sessionStorage.setItem(storageKey, JSON.stringify(draft.current)); } catch { /* Optional draft persistence. */ }
   }
+  if (useInputsChanged([page, revision])) {
+      setLoading(true);
+      setListError('');
+  }
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setListError('');
+
     void operations<Page<Broadcast>>(`notification-broadcasts/?page=${page}`, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted) { setItems(data.results); setNext(Boolean(data.next)); }
     }).catch(failure => {

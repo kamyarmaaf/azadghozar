@@ -1,4 +1,6 @@
 'use client';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+
 
 import { useEffect, useState } from 'react';
 import { Building2, Calendar, Car, Eye, Loader2, MapPin, Phone, ShieldCheck } from 'lucide-react';
@@ -15,6 +17,7 @@ import {
 import type { PublicListingSummary } from '@/lib/listing-api';
 import { toPersianNumber } from '@/lib/utils';
 import { type PageId, useNavigation } from '@/stores/navigation';
+import { PublicBusinessReviews } from '@/components/business/BusinessReviews';
 
 interface Props {
   directoryPage: PageId;
@@ -26,6 +29,7 @@ export function BusinessDetailPage({ directoryPage }: Props) {
   const slug = typeof pageData?.businessSlug === 'string' ? pageData.businessSlug : '';
   const [business, setBusiness] = useState<BusinessProfile | null>(null);
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses(listings.map(item => item.id));
   const [nextUrl, setNextUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -132,6 +136,7 @@ export function BusinessDetailPage({ directoryPage }: Props) {
           </Card>
         </div>
 
+        <PublicBusinessReviews key={business.id} slug={business.slug} businessId={business.id} kind={business.kind} />
         <section className="mt-9">
           <h2 className="mb-4 text-lg font-bold">خودروهای فعال</h2>
           {listings.length === 0 ? <Card className="p-8 text-center text-sm text-muted-foreground">در حال حاضر آگهی فعالی وجود ندارد.</Card> : <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{listings.map((listing) => <PublicListingCard key={listing.id} listing={listing} />)}</div>}

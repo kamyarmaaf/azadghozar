@@ -8,12 +8,13 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Concat
 from django.http import Http404, HttpResponse
 from django.http.request import split_domain_port, validate_host
-from django.utils import timezone
 from django.views.decorators.http import require_safe
 
 from apps.businesses.models import BusinessProfile
 from apps.catalog.models import Brand, VehicleListing
 from .models import AboutPage, Article, ContactPage, EducationalVideo
+from .indexing import is_private_page
+from .publication import public_content_q
 
 PAGE_SIZE = 1000
 SECTIONS = ('pages', 'articles', 'videos', 'cars', 'brands', 'businesses', 'auctions')
@@ -24,11 +25,9 @@ PUBLIC_PATHS = (
     '/services/transportation', '/services/inspection', '/services/consultation',
     '/magazine', '/videos', '/faq', '/terms', '/privacy',
 )
-PRIVATE_PATHS = (
-    '/api/', '/admin/', '/dashboard/', '/organization', '/wallet', '/alerts',
-    '/login', '/register', '/forgot-password', '/account-type', '/sell',
-    '/favorites', '/compare', '/newsletter/', '/auctions/preview',
-)
+# Personal HTML pages must remain crawlable so crawlers can read their noindex
+# meta/header. API and Django admin crawling stays disabled.
+CRAWL_DISALLOWED_PATHS = ('/api/', '/admin/')
 
 
 def public_origin(request):
@@ -58,7 +57,7 @@ def public_origin(request):
 
 def published_content(model, prefix, origin):
     return model.objects.filter(
-        is_published=True, published_at__lte=timezone.now(), robots_noindex=False,
+        public_content_q(), robots_noindex=False,
     ).alias(self_canonical=Concat(Value(origin + prefix), F('slug'))).filter(
         Q(canonical_url='') | Q(canonical_url=F('self_canonical')),
     )
@@ -70,7 +69,8 @@ def section_rows(section, origin):
         video = section == 'videos'
         return published_content(EducationalVideo if video else Article, '/videos/' if video else '/magazine/', origin).order_by('pk').values('slug', 'updated_at')
     if section == 'cars':
-        return VehicleListing.objects.filter(status=VehicleListing.Status.ACTIVE).order_by('pk').values('id', 'updated_at')
+        from apps.catalog.visibility import public_listing_q
+        return VehicleListing.objects.filter(public_listing_q()).order_by('pk').values('id', 'updated_at')
     if section == 'brands':
         return Brand.objects.filter(is_active=True).order_by('pk').values('slug', 'updated_at')
     if section == 'businesses':
@@ -82,7 +82,7 @@ def section_rows(section, origin):
 
 
 def static_rows():
-    rows = [{'path': path} for path in PUBLIC_PATHS]
+    rows = [{'path': path} for path in PUBLIC_PATHS if not is_private_page(path)]
     for model, path in ((AboutPage, '/about'), (ContactPage, '/contact')):
         item = model.objects.filter(site_key='main', is_published=True).values('updated_at').first()
         if item:
@@ -141,7 +141,7 @@ def sitemap_page(request, section, page):
 @require_safe
 def robots(request):
     origin = public_origin(request)
-    lines = ['User-agent: *', 'Allow: /', *(f'Disallow: {path}' for path in PRIVATE_PATHS), '', f'Sitemap: {origin}/sitemap.xml', '']
+    lines = ['User-agent: *', 'Allow: /', *(f'Disallow: {path}' for path in CRAWL_DISALLOWED_PATHS), '', f'Sitemap: {origin}/sitemap.xml', '']
     response = HttpResponse('\n'.join(lines), content_type='text/plain; charset=utf-8')
     response['Cache-Control'] = 'no-store'
     return response

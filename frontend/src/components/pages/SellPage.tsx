@@ -1,5 +1,6 @@
 'use client';
 
+import { useInputsChanged } from '@/hooks/use-inputs-changed';
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, Plus, X, Check, ChevronRight, ChevronLeft, Car, Settings, Shield, DollarSign, ImagePlus, Video, Play, Pause, Trash2, Film, Loader2 } from 'lucide-react';
 import { useCatalogOptions } from '@/hooks/use-catalog-options';
@@ -12,11 +13,14 @@ import {
 } from '@/lib/image-compression';
 import { useNavigation } from '@/stores/navigation';
 import { useAuth } from '@/stores/auth';
-import { resolveMediaUrl } from '@/lib/api';
+import { ApiError, resolveMediaUrl } from '@/lib/api';
+import { LISTING_VIDEO_ACCEPT, validateListingVideo } from '@/lib/listing-video';
+import { getFreePlan, type FreePlan } from '@/lib/subscriptions/free-plan';
 import {
   createVehicleListing,
   fetchVehicleListing,
   listingImageFileUrl,
+  isListingPublicationExpired,
   updateVehicleListing,
   type ListingImage,
   type VehicleListing,
@@ -219,6 +223,7 @@ function SellForm() {
   const [form, setForm] = useState<FormData>(initialForm);
   const effectiveContactNumber = form.contactNumber || currentUser?.phoneNumber || '';
   const [uploadedImages, setUploadedImages] = useState<CompressedListingImage[]>([]);
+  const [newCoverId, setNewCoverId] = useState<string | null>(null);
   const [existingImages, setExistingImages] = useState<ListingImage[]>([]);
   const uploadedImagesRef = useRef<CompressedListingImage[]>([]);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -230,6 +235,14 @@ function SellForm() {
   const [removeExistingVideo, setRemoveExistingVideo] = useState(false);
   const [videoDuration, setVideoDuration] = useState<string>('');
   const [isVideoUploading, setIsVideoUploading] = useState(false);
+  const [videoError, setVideoError] = useState('');
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const videoValidationRef = useRef<AbortController | null>(null);
+  const videoPreviewRef = useRef<string | null>(null);
+  const secondVideoValidationRef = useRef<AbortController | null>(null);
+  const secondVideoInputRef = useRef<HTMLInputElement>(null);
+  const [isSecondVideoUploading, setIsSecondVideoUploading] = useState(false);
+  const [secondVideoError, setSecondVideoError] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [submittedListingId, setSubmittedListingId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -239,7 +252,30 @@ function SellForm() {
   const [submitError, setSubmitError] = useState('');
   const [isLoadingListing, setIsLoadingListing] = useState(false);
   const [listingLoadError, setListingLoadError] = useState('');
+  const [listingExpired, setListingExpired] = useState(false);
   const totalImageCount = existingImages.length + uploadedImages.length;
+  const selectedNewCoverIndex = uploadedImages.findIndex(image => image.id === newCoverId);
+  const [freePlan, setFreePlan] = useState<FreePlan | null>(null);
+  const [customTitle, setCustomTitle] = useState('');
+  const [instantRequested, setInstantRequested] = useState(false);
+  const [secondVideo, setSecondVideo] = useState<File | null>(null);
+  const [existingSecondVideo, setExistingSecondVideo] = useState<string | null>(null);
+  const [removeSecondVideo, setRemoveSecondVideo] = useState(false);
+  const [planLoading, setPlanLoading] = useState(true);
+  const [planError, setPlanError] = useState('');
+  const planUserId = currentUser?.id;
+  if (useInputsChanged([planUserId])) {
+      setPlanLoading(Boolean(planUserId));
+      setPlanError('');
+  }
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!planUserId) return;
+    getFreePlan(controller.signal).then(setFreePlan).catch((error) => {
+      if (!controller.signal.aborted) setPlanError(error instanceof Error ? error.message : 'دریافت پلن ناموفق بود.');
+    }).finally(() => { if (!controller.signal.aborted) setPlanLoading(false); });
+    return () => controller.abort();
+  }, [planUserId]);
   const missingFinalRequirements = [
     !form.priceType || (form.priceType !== 'contact' && !digitsOnly(form.price))
       ? 'قیمت خودرو'
@@ -254,6 +290,12 @@ function SellForm() {
   }, [uploadedImages]);
 
   useEffect(() => () => {
+    videoValidationRef.current?.abort();
+    videoValidationRef.current = null;
+    secondVideoValidationRef.current?.abort();
+    secondVideoValidationRef.current = null;
+    if (videoPreviewRef.current) URL.revokeObjectURL(videoPreviewRef.current);
+    videoPreviewRef.current = null;
     uploadedImagesRef.current.forEach((image) => {
       URL.revokeObjectURL(image.previewUrl);
     });
@@ -268,6 +310,7 @@ function SellForm() {
       });
       setVideoPreview((preview) => {
         if (preview) URL.revokeObjectURL(preview);
+        videoPreviewRef.current = null;
         return null;
       });
       setVideoFile(null);
@@ -277,8 +320,11 @@ function SellForm() {
       setSubmittedListingId(null);
       setSubmitError('');
       setCurrentStep(1);
+      setNewCoverId(null);
+      setListingExpired(false);
 
       if (!editListingId) {
+        setIsLoadingListing(false);
         setForm(initialForm);
         setExistingImages([]);
         setExistingVideoUrl(null);
@@ -292,9 +338,21 @@ function SellForm() {
       fetchVehicleListing(editListingId)
         .then((listing) => {
           if (cancelled) return;
+          if (listing.auction_edit_locked) {
+            setListingLoadError('این آگهی پیشنهاد مزایده دریافت کرده است؛ برای حفظ حقوق پیشنهاددهندگان، مشخصات، تصاویر و ویدئوهای آن قابل ویرایش نیستند.');
+            return;
+          }
+          if (isListingPublicationExpired(listing)) {
+            setListingExpired(true);
+            setListingLoadError('مهلت نمایش این آگهی تمام شده است. برای انتشار دوباره، با سهمیهٔ معتبرِ پلن فعال یک آگهی جدید ثبت کنید.');
+            return;
+          }
           setForm(listingToForm(listing));
           setExistingImages(listing.image_files);
           setExistingVideoUrl(resolveMediaUrl(listing.video) || null);
+          setExistingSecondVideo(resolveMediaUrl(listing.video2) || null);
+          setCustomTitle(listing.custom_title || '');
+          setInstantRequested(listing.requested_instant_sale || false);
           setRemoveExistingVideo(false);
         })
         .catch((error) => {
@@ -344,17 +402,12 @@ function SellForm() {
   };
 
   const handleSubmit = async () => {
-    if (submitLock.current || compressionLock.current || isVideoUploading || isLoadingListing || listingLoadError) return;
+    if (submitLock.current || compressionLock.current || videoValidationRef.current || secondVideoValidationRef.current || isVideoUploading || isSecondVideoUploading || isLoadingListing || listingLoadError) return;
     if (!canGoNext() || totalImageCount > 10) return;
     if (!currentUser) {
       setSubmitError('برای ثبت آگهی ابتدا وارد حساب کاربری شوید.');
       return;
     }
-    if (!['seller', 'gallery', 'agency'].includes(currentUser.role)) {
-      setSubmitError('ثبت آگهی فقط برای فروشنده، نمایشگاه و نمایندگی فعال است. ابتدا نقش حساب را تغییر دهید.');
-      return;
-    }
-
     submitLock.current = true;
     submissionKey.current ||= crypto.randomUUID();
     setIsSubmitting(true);
@@ -362,9 +415,14 @@ function SellForm() {
     try {
       const input = {
         ...form,
+        customTitle,
+        requestedInstantSale: instantRequested,
+        video2: secondVideo,
+        removeVideo2: removeSecondVideo,
         submissionKey: submissionKey.current,
         contactNumber: effectiveContactNumber,
         images: uploadedImages,
+        coverUploadIndex: selectedNewCoverIndex >= 0 ? selectedNewCoverIndex : undefined,
         video: videoFile,
       };
       const listing = editListingId
@@ -377,6 +435,11 @@ function SellForm() {
       setSubmittedListingId(listing.id);
       setSubmitted(true);
     } catch (error) {
+      if (error instanceof ApiError && error.payload && typeof error.payload === 'object'
+        && 'code' in error.payload && error.payload.code === 'listing_expired') {
+        setListingExpired(true);
+        setListingLoadError(error.message);
+      }
       setSubmitError(error instanceof Error ? error.message : 'ثبت آگهی انجام نشد. دوباره تلاش کنید.');
     } finally {
       submitLock.current = false;
@@ -418,6 +481,7 @@ function SellForm() {
 
   const removeImage = (index: number) => {
     if (submitLock.current) return;
+    if (uploadedImages[index]?.id === newCoverId) setNewCoverId(null);
     setUploadedImages((previous) => {
       const image = previous[index];
       if (image) URL.revokeObjectURL(image.previewUrl);
@@ -430,38 +494,66 @@ function SellForm() {
     setExistingImages((images) => images.filter((image) => image.id !== imageId));
   };
 
-  const handleVideoUpload = (file: File) => {
-    if (!file.type.startsWith('video/')) return;
-    if (file.size > 200 * 1024 * 1024) return; // 200MB limit
-    setIsVideoUploading(true);
-    const url = URL.createObjectURL(file);
-    const video = document.createElement('video');
-    video.preload = 'metadata';
-    video.onloadedmetadata = () => {
-      URL.revokeObjectURL(url);
-      const dur = video.duration;
-      const mins = Math.floor(dur / 60);
-      const secs = Math.floor(dur % 60);
-      setVideoDuration(`${toPersianNumber(mins.toString().padStart(2, '0'))}:${toPersianNumber(secs.toString().padStart(2, '0'))}`);
-      const previewUrl = URL.createObjectURL(file);
-      setVideoFile(file);
-      setVideoPreview(previewUrl);
-      setRemoveExistingVideo(false);
-      setIsVideoUploading(false);
-    };
-    video.src = url;
+  const cancelVideoValidation = (second = false) => {
+    const validation = second ? secondVideoValidationRef : videoValidationRef;
+    validation.current?.abort();
+    validation.current = null;
+    (second ? setIsSecondVideoUploading : setIsVideoUploading)(false);
+    (second ? setSecondVideoError : setVideoError)('');
+  };
+
+  const handleVideoUpload = async (file: File, second = false) => {
+    if (submitLock.current) return;
+    const validation = second ? secondVideoValidationRef : videoValidationRef;
+    validation.current?.abort();
+    const controller = new AbortController();
+    validation.current = controller;
+    const setLoading = second ? setIsSecondVideoUploading : setIsVideoUploading;
+    const setError = second ? setSecondVideoError : setVideoError;
+    setLoading(true);
+    setError('');
+    try {
+      const info = await validateListingVideo(file, { signal: controller.signal });
+      if (controller.signal.aborted || validation.current !== controller) return;
+      if (second) {
+        setSecondVideo(file);
+        setRemoveSecondVideo(false);
+      } else {
+        const previewUrl = URL.createObjectURL(file);
+        if (videoPreviewRef.current) URL.revokeObjectURL(videoPreviewRef.current);
+        videoPreviewRef.current = previewUrl;
+        const mins = Math.floor(info.duration / 60);
+        const secs = Math.floor(info.duration % 60);
+        setVideoDuration(`${toPersianNumber(mins.toString().padStart(2, '0'))}:${toPersianNumber(secs.toString().padStart(2, '0'))}`);
+        setVideoFile(file);
+        setVideoPreview(previewUrl);
+        setRemoveExistingVideo(false);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && validation.current === controller) {
+        setError(error instanceof Error ? error.message : 'خواندن ویدیو انجام نشد. فایل دیگری انتخاب کنید.');
+      }
+    } finally {
+      if (validation.current === controller) {
+        validation.current = null;
+        setLoading(false);
+      }
+    }
   };
 
   const handleVideoDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith('video/') && !videoFile && !existingVideoUrl) {
-      handleVideoUpload(file);
+    if (file && !videoFile && !existingVideoUrl) {
+      void handleVideoUpload(file);
     }
   };
 
   const removeVideo = () => {
-    if (videoPreview) URL.revokeObjectURL(videoPreview);
+    if (submitLock.current) return;
+    cancelVideoValidation();
+    if (videoPreviewRef.current) URL.revokeObjectURL(videoPreviewRef.current);
+    videoPreviewRef.current = null;
     setVideoFile(null);
     setVideoPreview(null);
     if (existingVideoUrl) {
@@ -471,6 +563,14 @@ function SellForm() {
     setVideoDuration('');
   };
 
+  if (!submitted && !listingLoadError && currentUser && (planLoading || planError || !freePlan?.active || (!editListingId && freePlan.remaining === 0))) {
+    return <section dir="rtl" className="mx-auto max-w-xl px-4 py-20"><Card><CardContent className="space-y-4 p-6 text-center">
+      <h1 className="text-xl font-bold">پلن ثبت آگهی</h1>
+      <p role="status">{planLoading ? 'در حال بررسی پلن شما…' : planError || (!freePlan?.active ? 'برای ثبت آگهی، ابتدا یک پلن فعال کنید.' : freePlan.plan === 'gallery' ? 'سهمیه آگهی این دوره مصرف یا رزرو شده است. می‌توانید اعتبار اضافه بخرید یا تا دوره بعد صبر کنید.' : 'سهمیه یک آگهی این دوره مصرف یا رزرو شده است.')}</p>
+      {!planLoading && (freePlan?.active && freePlan.plan === 'gallery' ? <Button onClick={() => navigateTo(currentUser.businessAccess?.kind === 'agency' ? 'agency-dashboard' : 'gallery-dashboard', { tab: 'subscription' })}>مشاهده اشتراک و خرید اعتبار اضافه</Button> : <Button onClick={() => navigateTo('tariffs')}>مشاهده تعرفه‌ها و فعال‌سازی پلن</Button>)}
+      {freePlan?.ends_at && <p className="text-sm text-muted-foreground">پایان دوره: {new Date(freePlan.ends_at).toLocaleDateString('fa-IR')}</p>}
+    </CardContent></Card></section>;
+  }
   if (isLoadingListing) {
     return (
       <section className="min-h-[60vh] flex items-center justify-center">
@@ -488,6 +588,7 @@ function SellForm() {
         <Card className="w-full max-w-lg">
           <CardContent className="p-6 text-center space-y-4">
             <p role="alert" className="text-sm text-red-700">{listingLoadError}</p>
+            {listingExpired && <Button onClick={() => navigateTo('sell')}>ثبت آگهی جدید</Button>}
             <Button variant="outline" onClick={() => navigateTo(currentUser?.dashboardPage || 'seller-dashboard')}>
               بازگشت به داشبورد
             </Button>
@@ -529,6 +630,31 @@ function SellForm() {
   return (
     <section className="min-h-screen bg-background">
       <div className="container mx-auto px-4 py-6 max-w-4xl">
+        {freePlan?.professional && <Card className="mb-6"><CardContent className="space-y-4 p-5">
+          <h2 className="font-bold text-[#183B56]">ابزارهای پلن حرفه‌ای</h2>
+          <p className="text-sm text-muted-foreground">کامل‌بودن اطلاعات: {toPersianNumber(Math.round([form.brand, form.model, form.year, form.city, form.color, form.engine, form.mileage, form.description, form.priceType === 'contact' ? 'contact' : form.price, totalImageCount >= 5 ? 'images' : ''].filter(Boolean).length * 10))}٪ · این شاخص به معنی تأیید صحت یا کارشناسی خودرو نیست.</p>
+          <Label htmlFor="professional-title">عنوان آگهی</Label><Input id="professional-title" maxLength={180} value={customTitle} onChange={e => setCustomTitle(e.target.value)} placeholder="عنوان قابل ویرایش آگهی" />
+          <Button type="button" variant="outline" disabled={!form.brand || !form.model} onClick={() => setCustomTitle([form.brand, form.model, form.trim, form.year, form.city].filter(Boolean).join(' · ').slice(0, 180))}>پیشنهاد عنوان از مشخصات خودرو</Button>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={instantRequested} onChange={e => setInstantRequested(e.target.checked)} />درخواست نمایش در فروش فوری، پس از تأیید مدیر</label>
+          <div className="space-y-2">
+            <Label htmlFor="professional-video-two">ویدیوی دوم خودرو (اختیاری، حداکثر ۲۰۰ مگابایت)</Label>
+            <Input id="professional-video-two" ref={secondVideoInputRef} type="file" accept={LISTING_VIDEO_ACCEPT} disabled={isSubmitting} aria-describedby={secondVideoError ? 'second-video-error' : undefined} onChange={e => {
+              const file = e.target.files?.[0];
+              e.currentTarget.value = '';
+              if (file) void handleVideoUpload(file, true);
+            }} />
+            {isSecondVideoUploading && <div className="space-y-2"><p role="status" className="text-sm">در حال بررسی ویدیوی دوم...</p><Button type="button" size="sm" variant="outline" onClick={() => cancelVideoValidation(true)}>لغو بررسی ویدیوی دوم</Button></div>}
+            {secondVideoError && <p id="second-video-error" role="alert" className="text-sm text-red-700">{secondVideoError}</p>}
+            {secondVideo && <p className="text-xs">{secondVideo.name}</p>}
+            {existingSecondVideo && !removeSecondVideo && !secondVideo && <video src={existingSecondVideo} controls preload="none" className="max-h-40 rounded-lg" />}
+            {(secondVideo || existingSecondVideo) && <Button type="button" size="sm" variant="outline" disabled={isSubmitting} onClick={() => {
+              if (submitLock.current) return;
+              cancelVideoValidation(true);
+              setSecondVideo(null); setRemoveSecondVideo(true);
+              if (secondVideoInputRef.current) secondVideoInputRef.current.value = '';
+            }}>حذف ویدیوی دوم</Button>}
+          </div>
+        </CardContent></Card>}
         {/* Breadcrumb */}
         <Breadcrumb className="mb-6">
           <BreadcrumbList>
@@ -922,10 +1048,10 @@ function SellForm() {
                   {existingImages.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-4">
                       {existingImages.map((image, idx) => (
-                        <div key={image.id} className="relative group">
+                        <div key={image.id} data-listing-image-kind="existing" data-listing-image-id={image.id} className="relative group">
                           <div className="relative aspect-square rounded-lg overflow-hidden border">
                             <OptimizedImage src={listingImageFileUrl(image)} alt={`تصویر فعلی خودرو ${toPersianNumber(idx + 1)}`} fill sizes="(max-width: 640px) 33vw, 20vw" className="object-cover" />
-                            {idx === 0 && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
+                            {!newCoverId && idx === 0 && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
                             <Badge variant="secondary" className="pointer-events-none absolute bottom-1 left-1 text-[9px] px-1 py-0">{formatFileSize(image.file_size)}</Badge>
                           </div>
                           <button
@@ -940,6 +1066,11 @@ function SellForm() {
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === existingImages.length - 1 || isSubmitting} onClick={() => setExistingImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>
                           </div>
+                          <Button type="button" size="sm" variant="outline" className="mt-1 h-7 w-full px-1 text-[10px]" aria-label={`انتخاب تصویر فعلی ${toPersianNumber(idx + 1)} به‌عنوان تصویر اصلی`} aria-pressed={!newCoverId && idx === 0} disabled={isSubmitting || (!newCoverId && idx === 0)} onClick={() => {
+                            if (submitLock.current) return;
+                            setNewCoverId(null);
+                            setExistingImages(items => [image, ...items.filter(item => item.id !== image.id)]);
+                          }}>{!newCoverId && idx === 0 ? 'کاور انتخاب‌شده' : 'انتخاب کاور'}</Button>
                         </div>
                       ))}
                     </div>
@@ -947,10 +1078,10 @@ function SellForm() {
                   {uploadedImages.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-3 mt-4">
                       {uploadedImages.map((image, idx) => (
-                        <div key={image.id} className="relative group">
+                        <div key={image.id} data-listing-image-kind="new" data-listing-image-id={image.id} className="relative group">
                           <div className="relative aspect-square rounded-lg overflow-hidden border">
                             <OptimizedImage src={image.previewUrl} alt={`تصویر خودرو ${toPersianNumber(idx + 1)}`} fill sizes="(max-width: 640px) 33vw, 20vw" className="object-cover" />
-                            {existingImages.length === 0 && idx === 0 && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
+                            {(newCoverId === image.id || (!newCoverId && existingImages.length === 0 && idx === 0)) && <Badge className="pointer-events-none absolute top-1 right-1 text-[10px] px-1 py-0">تصویر اصلی</Badge>}
                             <Badge variant="secondary" className="pointer-events-none absolute bottom-1 left-1 text-[9px] px-1 py-0">{formatFileSize(image.compressedBytes)}</Badge>
                           </div>
                           <button
@@ -965,6 +1096,9 @@ function SellForm() {
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === 0 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]]; return next; })}>قبلی</Button>
                             <Button type="button" size="sm" variant="outline" className="h-6 px-1 text-[10px]" disabled={idx === uploadedImages.length - 1 || isSubmitting} onClick={() => setUploadedImages((items) => { const next = [...items]; [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]]; return next; })}>بعدی</Button>
                           </div>
+                          <Button type="button" size="sm" variant="outline" className="mt-1 h-7 w-full px-1 text-[10px]" aria-label={`انتخاب تصویر جدید ${toPersianNumber(idx + 1)} به‌عنوان تصویر اصلی`} aria-pressed={newCoverId === image.id || (!newCoverId && existingImages.length === 0 && idx === 0)} disabled={isSubmitting || newCoverId === image.id || (!newCoverId && existingImages.length === 0 && idx === 0)} onClick={() => {
+                            if (!submitLock.current) setNewCoverId(image.id);
+                          }}>{newCoverId === image.id || (!newCoverId && existingImages.length === 0 && idx === 0) ? 'کاور انتخاب‌شده' : 'انتخاب کاور'}</Button>
                         </div>
                       ))}
                     </div>
@@ -973,24 +1107,24 @@ function SellForm() {
                 {/* Video Upload */}
                 <div className="space-y-2">
                   <div className="flex items-center gap-2">
-                    <Label>ویدیوی خودرو</Label>
+                    <Label htmlFor="listing-video">ویدیوی خودرو</Label>
                     <Badge variant="secondary" className="text-[10px]">اختیاری</Badge>
                   </div>
+                  <input id="listing-video" ref={videoInputRef} type="file" className="sr-only" accept={LISTING_VIDEO_ACCEPT} disabled={isSubmitting} aria-describedby={videoError ? 'listing-video-error' : undefined} onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.currentTarget.value = '';
+                    if (file) void handleVideoUpload(file);
+                  }} />
                   {!videoPreview && !existingVideoUrl && !isVideoUploading && (
                     <div
+                      role="button"
+                      tabIndex={0}
+                      aria-label="انتخاب ویدیوی خودرو"
                       className="border-2 border-dashed border-border rounded-xl p-6 text-center hover:border-gold hover:bg-gold/5 transition-colors cursor-pointer"
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={handleVideoDrop}
-                      onClick={() => {
-                        const input = document.createElement('input');
-                        input.type = 'file';
-                        input.accept = 'video/*';
-                        input.onchange = (e) => {
-                          const file = (e.target as HTMLInputElement).files?.[0];
-                          if (file) handleVideoUpload(file);
-                        };
-                        input.click();
-                      }}
+                      onClick={() => videoInputRef.current?.click()}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); videoInputRef.current?.click(); } }}
                     >
                       <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto mb-3">
                         <Video className="size-7 text-primary" />
@@ -1019,10 +1153,12 @@ function SellForm() {
                       <div className="w-14 h-14 rounded-full bg-gold/10 flex items-center justify-center mx-auto mb-3">
                         <Film className="size-7 text-gold animate-pulse" />
                       </div>
-                      <p className="font-medium text-sm">در حال پردازش ویدیو...</p>
+                      <p role="status" className="font-medium text-sm">در حال پردازش ویدیو...</p>
                       <p className="text-xs text-muted-foreground mt-1">لطفا صبر کنید</p>
+                      <Button type="button" size="sm" variant="outline" className="mt-3" onClick={() => cancelVideoValidation()}>لغو بررسی ویدیو</Button>
                     </div>
                   )}
+                  {videoError && <p id="listing-video-error" role="alert" className="text-sm text-red-700">{videoError}</p>}
                   {(videoPreview || existingVideoUrl) && !isVideoUploading && (
                     <div className="relative rounded-xl overflow-hidden border bg-black/5">
                       <div className="aspect-video">
@@ -1102,7 +1238,7 @@ function SellForm() {
                   <ChevronLeft className="size-4" />
                 </Button>
               ) : (
-                <Button onClick={() => void handleSubmit()} disabled={!canGoNext() || isSubmitting || isCompressingImages || isVideoUploading}>
+                <Button onClick={() => void handleSubmit()} disabled={!canGoNext() || isSubmitting || isCompressingImages || isVideoUploading || isSecondVideoUploading}>
                   {isSubmitting ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
                   {isSubmitting
                     ? 'در حال ذخیره...'

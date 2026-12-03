@@ -1,4 +1,6 @@
 'use client';
+import { useFavoriteStatuses } from '@/hooks/use-favorite-page';
+
 import { vehicleSpecLabel } from '@/lib/listing-api';
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -359,12 +361,11 @@ export function BuyPage() {
   const [urlFilters] = useState(() => (pageData?.listingFilters || {}) as Record<string, string>);
   const historyChange = useRef(false);
   const isAuthenticated = useAuth((state) => state.isAuthenticated);
-  const hasHydrated = useAuth((state) => state._hasHydrated);
   const favoriteIds = useFavorites((state) => state.favoriteIds);
   const mutatingFavoriteIds = useFavorites((state) => state.mutatingIds);
-  const loadFavorites = useFavorites((state) => state.loadFavorites);
   const toggleListingFavorite = useFavorites((state) => state.toggleFavorite);
   const [listings, setListings] = useState<PublicListingSummary[]>([]);
+  useFavoriteStatuses(listings.map(item => item.id));
   const [totalListings, setTotalListings] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -500,11 +501,6 @@ export function BuyPage() {
     sellerTypeFilter, sortBy, specialSale, transmission, yearMax, yearMin,
   ]);
 
-  useEffect(() => {
-    if (hasHydrated && isAuthenticated) {
-      void loadFavorites().catch(() => undefined);
-    }
-  }, [hasHydrated, isAuthenticated, loadFavorites]);
 
   // Generate visible page numbers with ellipsis
   const getPageNumbers = () => {

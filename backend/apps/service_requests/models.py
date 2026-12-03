@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models import Q
+from .report_storage import private_storage, report_path
 
 
 class ServiceRequest(models.Model):
@@ -119,8 +120,27 @@ class ServiceRequest(models.Model):
             ),
         ]
 
+    @property
+    def has_final_report(self):
+        return self.status == self.Status.COMPLETED and bool(
+            self.expert_note.strip() or self.admin_note.strip() or self.report_attachments.exists()
+        )
+
     def __str__(self) -> str:
         return f"{self.get_service_type_display()} - {self.contact_name}"
+
+
+class ServiceReportAttachment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    service_request = models.ForeignKey(ServiceRequest, on_delete=models.CASCADE, related_name='report_attachments')
+    file = models.FileField(storage=private_storage, upload_to=report_path)
+    original_name = models.CharField(max_length=180)
+    content_type = models.CharField(max_length=64)
+    size = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('created_at', 'id')
 
 
 class ServiceRequestEvent(models.Model):

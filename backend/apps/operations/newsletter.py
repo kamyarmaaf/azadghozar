@@ -33,6 +33,8 @@ def readiness():
 
 
 def enqueue_newsletter(pk):
+    if not settings.CELERY_ENABLED:
+        return
     with deliver_newsletter.app.connection_for_write(connect_timeout=3) as connection:
         deliver_newsletter.app.send_task(deliver_newsletter.name, args=[pk], connection=connection, retry=False)
 

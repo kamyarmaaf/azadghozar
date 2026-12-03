@@ -53,7 +53,8 @@ try {
     await form().locator('[name="title"]').fill(articleTitle);
     await form().locator('[name="slug"]').fill(articleSlug);
     await form().locator('[name="summary"]').fill('خلاصه مقاله آزمایشی در محیط مجزای تست');
-    await form().locator('[name="content"]').fill('## گزارش آزمایشی\nمتن این مقاله فقط برای آزمون پنل ثبت شده است.');
+    await form().getByRole('button', { name: 'کد متن', exact: true }).click();
+    await form().getByLabel('کد متن مقاله', { exact: true }).fill('## گزارش آزمایشی\nمتن این مقاله فقط برای آزمون پنل ثبت شده است.');
     await form().locator('[name="cover_image"]').setInputFiles(image);
     await page.route('**/operations/articles/', route => route.request().method() === 'POST' ? route.fulfill({ status: 503, json: { detail: 'خطای آزمایشی ذخیره محتوا' } }) : route.continue());
     await form().getByRole('button', { name: 'ذخیره', exact: true }).click();

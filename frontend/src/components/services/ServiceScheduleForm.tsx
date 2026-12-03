@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import { useClock } from '@/hooks/use-clock';
 import { CalendarDays } from 'lucide-react';
 import { TZDate } from 'react-day-picker';
 import { Button } from '@/components/ui/button';
@@ -29,18 +30,21 @@ export function ServiceScheduleForm({ scheduledFor, disabled, onSave }: {
   disabled: boolean;
   onSave: (value: string) => void;
 }) {
+  const now = useClock();
   const current = scheduledFor ? new TZDate(scheduledFor, timeZone) : undefined;
   const [day, setDay] = useState<Date | undefined>(current);
   const [hour, setHour] = useState(current ? hours[current.getHours()] : '');
   const [minute, setMinute] = useState(current ? minutes[current.getMinutes()] : '');
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
-  const tehranDay = day ? new TZDate(day, timeZone) : undefined;
-  const schedule = tehranDay && hour && minute
-    ? new TZDate(tehranDay.getFullYear(), tehranDay.getMonth(), tehranDay.getDate(), Number(hour), Number(minute), timeZone)
-    : undefined;
+  const schedule = useMemo(() => {
+    const tehranDay = day ? new TZDate(day, timeZone) : undefined;
+    return tehranDay && hour && minute
+      ? new TZDate(tehranDay.getFullYear(), tehranDay.getMonth(), tehranDay.getDate(), Number(hour), Number(minute), timeZone)
+      : undefined;
+  }, [day, hour, minute]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const submit = useCallback((event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (disabled || !schedule) return;
     if (schedule.getTime() <= Date.now()) {
@@ -50,7 +54,7 @@ export function ServiceScheduleForm({ scheduledFor, disabled, onSave }: {
     }
     setError('');
     onSave(new Date(schedule.getTime()).toISOString());
-  }
+  }, [disabled, schedule, onSave]);
 
   return (
     <form className="mb-2 flex flex-wrap items-center gap-2" onSubmit={submit}>
@@ -80,7 +84,7 @@ export function ServiceScheduleForm({ scheduledFor, disabled, onSave }: {
             noonSafe
             weekStartsOn={6}
             showOutsideDays={false}
-            disabled={{ before: new Date() }}
+            disabled={{ before: new Date(now) }}
             />
           </div>
           <div className="sticky bottom-0 shrink-0 space-y-3 border-t bg-popover px-3 py-3">

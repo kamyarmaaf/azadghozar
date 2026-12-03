@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { Building2, Loader2, Mail, MapPin, Phone, Save, User } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,8 @@ import { useAuth } from '@/stores/auth';
 import type { AuthUser, PreferredContactMethod } from '@/lib/account-api';
 import { ProfilePhotoUploader } from '@/components/dashboard/ProfilePhotoUploader';
 import { AuctionReputation } from '@/components/dashboard/AuctionReputation';
+import { PhoneNumberChangeButton } from '@/components/dashboard/PhoneNumberChangeButton';
+import { PrivacyPanel } from '@/components/dashboard/PrivacyPanel';
 
 type ProfileMode = 'personal' | 'business';
 
@@ -77,15 +79,10 @@ function ProfileSettingsEditor({
   const updateProfile = useAuth((state) => state.updateProfile);
   const [isLoading, setSaving] = useState(false);
   const saveLock = useRef(false);
-  const [form, setForm] = useState<ProfileFormState>(() => userToForm(currentUser));
+  const [draft, setForm] = useState<ProfileFormState>(() => userToForm(currentUser));
   const [dirty, setDirty] = useState<Set<keyof ProfileFormState>>(() => new Set());
-  useEffect(() => {
-    setForm(previous => {
-      const next = userToForm(currentUser);
-      for (const key of dirty) Object.assign(next, { [key]: previous[key] });
-      return next;
-    });
-  }, [currentUser, dirty]);
+  const form = userToForm(currentUser);
+  for (const key of dirty) Object.assign(form, { [key]: draft[key] });
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const updateField = <K extends keyof ProfileFormState>(
@@ -130,7 +127,7 @@ function ProfileSettingsEditor({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <><form onSubmit={handleSubmit} className="space-y-6">
       <ProfilePhotoUploader />
       {['buyer', 'seller', 'gallery', 'agency'].includes(currentUser.role) && <AuctionReputation userId={currentUser.id} own />}
       <fieldset disabled={isLoading} className="space-y-6">
@@ -208,6 +205,7 @@ function ProfileSettingsEditor({
             />
           </div>
           <p className="text-xs text-muted-foreground">تغییر موبایل نیاز به تأیید کد پیامکی دارد.</p>
+          <PhoneNumberChangeButton currentUser={currentUser} />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="profile-email">ایمیل</Label>
@@ -304,6 +302,6 @@ function ProfileSettingsEditor({
         ذخیره تغییرات
       </Button>
       </fieldset>
-    </form>
+    </form><div className="mt-6"><PrivacyPanel /></div></>
   );
 }

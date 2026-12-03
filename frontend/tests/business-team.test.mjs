@@ -10,75 +10,131 @@ function team(api) {
   const code = ts.transpileModule(readFileSync(new URL('../src/stores/business-team.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(code, { exports, console, Error, require: name => name === '@/lib/business-api' ? api : require(name) });
+  vm.runInNewContext(code, { exports, console, Error, AbortController, require: name => name === '@/lib/business-api' ? api : require(name) });
   return exports.createBusinessTeamStore();
 }
 function pending() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
-const member = id => ({ id, user: id, user_name: 'Member ' + id, status: 'active' });
-const page = (results, next = null) => ({ results, next });
+const member = id => ({ id, user: id, user_name: 'Member '+id, status: 'active' });
+const page = (results, next = null, previous = null) => ({ results, next, previous });
+const ids = state => Array.from(state.getState().members, row => row.id);
 
-test('members follow every cursor and overlapping rows are deduplicated', async () => {
-  const cursors = [];
-  const state = team({ fetchBusinessMembers: async cursor => {
-    cursors.push(cursor);
-    return cursor ? page([member(2), member(1)]) : page([member(3), member(2)], 'cursor=next');
+test('next and previous replace rows and retain the search', async () => {
+  const calls = [];
+  const state = team({ fetchBusinessMembers: async input => {
+    calls.push({ cursor: input.cursor, query: input.query });
+    return input.cursor ? page([member(1)], null, 'back') : page([member(3), member(2)], 'next');
   } });
-  await state.getState().load(true); await state.getState().load();
-  assert.deepEqual(Array.from(state.getState().members, row => row.id), [3,2,1]);
-  assert.deepEqual(cursors, [null, 'cursor=next']);
-  assert.equal(state.getState().next, null);
+  await state.getState().load({ query: 'Ali', cursor: null });
+  await state.getState().load({ cursor: 'next' });
+  assert.deepEqual(ids(state), [1]); assert.equal(state.getState().previous, 'back');
+  await state.getState().load({ cursor: null });
+  assert.deepEqual(ids(state), [3, 2]);
+  assert.deepEqual(calls, [{ cursor: null, query: 'Ali' }, { cursor: 'next', query: 'Ali' }, { cursor: null, query: 'Ali' }]);
 });
-test('failed next page preserves rows and retries the same cursor', async () => {
-  let failed = true;
-  const state = team({ fetchBusinessMembers: async cursor => {
-    if (!cursor) return page([member(3)], 'next');
-    if (failed) throw new Error('Offline');
-    return page([member(2)]);
+
+test('failed page retries exactly the requested cursor without old rows', async () => {
+  let fail = true;
+  const state = team({ fetchBusinessMembers: async input => {
+    if (!input.cursor) return page([member(3)], 'next');
+    if (fail) throw new Error('Offline');
+    return page([member(2)], null, 'back');
   } });
-  await state.getState().load(true); await state.getState().load();
-  assert.equal(state.getState().members.length, 1);
-  assert.equal(state.getState().loadError, 'Offline');
-  failed = false; await state.getState().load();
-  assert.equal(state.getState().members.length, 2);
-  assert.equal(state.getState().loadError, '');
-});
-test('failed refresh without a next page remains retryable', async () => {
-  let fail = false;
-  const state = team({ fetchBusinessMembers: async () => { if (fail) throw new Error('Offline'); return page([member(1)]); } });
-  await state.getState().load(true); fail = true; await state.getState().load(true);
+  await state.getState().load(); await state.getState().load({ cursor: 'next' });
+  assert.equal(state.getState().loadError, 'Offline'); assert.deepEqual(ids(state), []);
   fail = false; await state.getState().load();
-  assert.equal(state.getState().loadError, '');
+  assert.deepEqual(ids(state), [2]); assert.equal(state.getState().cursor, 'next');
 });
-test('double delete sends one request and a failed delete retains the member', async () => {
+
+test('rapid searches abort old request and late response cannot win', async () => {
+  const old = pending(); let oldSignal;
+  const state = team({ fetchBusinessMembers: input => {
+    if (input.query === 'old') { oldSignal = input.signal; return old.promise; }
+    return Promise.resolve(page([member(99)]));
+  } });
+  const first = state.getState().load({ query: 'old', cursor: null });
+  await state.getState().load({ query: 'new', cursor: null });
+  assert.equal(oldSignal.aborted, true);
+  old.resolve(page([member(1)])); await first;
+  assert.deepEqual(ids(state), [99]); assert.equal(state.getState().query, 'new');
+});
+
+test('leaving cancels reads and Strict Mode remount can load again', async () => {
+  const old = pending(); let signal;
+  const state = team({ fetchBusinessMembers: input => { signal = input.signal; return old.promise; } });
+  const loading = state.getState().load(); state.getState().cancel();
+  assert.equal(signal.aborted, true); old.resolve(page([member(1)])); await loading;
+  assert.deepEqual(ids(state), []); assert.equal(state.getState().loading, false);
+  await state.getState().load(); assert.deepEqual(ids(state), [1]);
+});
+
+test('double delete sends once and reloads a bounded page; failed deletion retains rows', async () => {
   const response = pending(); let calls = 0;
-  const state = team({ removeBusinessMember: () => { calls++; return response.promise; } });
+  const state = team({ removeBusinessMember: () => { calls++; return response.promise; }, fetchBusinessMembers: async () => page([member(2)]) });
   state.setState({ members: [member(1)] });
   const first = state.getState().remove(1);
   assert.equal(await state.getState().remove(1), false);
-  response.resolve(); assert.equal(await first, true);
-  assert.equal(calls, 1); assert.equal(state.getState().members.length, 0);
+  response.resolve(); assert.equal(await first, true); assert.equal(calls, 1);
+  assert.deepEqual(ids(state), [2]);
   const failing = team({ removeBusinessMember: async () => { throw new Error('Denied'); } });
   failing.setState({ members: [member(2)] });
-  assert.equal(await failing.getState().remove(2), false);
-  assert.equal(failing.getState().members.length, 1);
+  assert.equal(await failing.getState().remove(2), false); assert.deepEqual(ids(failing), [2]);
   assert.equal(failing.getState().mutationError, 'Denied');
 });
-test('add and update show only values returned by the API', async () => {
-  const response = pending(); let adds = 0;
-  const state = team({ addBusinessMember: () => { adds++; return response.promise; },
-    updateBusinessMember: async id => ({ ...member(id), status: 'disabled' }) });
-  const first = state.getState().add({ phoneNumber: '0912' });
-  assert.equal(await state.getState().add({ phoneNumber: '0912' }), null);
-  response.resolve(member(8)); await first;
-  assert.equal(adds, 1); assert.equal(state.getState().members[0].id, 8);
-  await state.getState().update(8, {});
-  assert.equal(state.getState().members[0].status, 'disabled');
+
+test('adding into a full page reloads instead of growing the list', async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => member(i+1));
+  let adds = 0;
+  const state = team({ addBusinessMember: async () => { adds++; return member(99); }, fetchBusinessMembers: async () => page([member(99), ...rows.slice(0,19)], 'next') });
+  state.setState({ members: rows });
+  assert.equal((await state.getState().add({ phoneNumber: '0912' })).id, 99);
+  assert.equal(adds, 1); assert.equal(state.getState().members.length, 20);
+  assert.equal(state.getState().members[0].id, 99);
 });
-test('late responses in an old business store cannot affect the next account', async () => {
-  const response = pending();
-  const old = team({ fetchBusinessMembers: () => response.promise });
-  const next = team({ fetchBusinessMembers: async () => page([member(99)]) });
-  const loading = old.getState().load(true); await next.getState().load(true);
-  response.resolve(page([member(1)])); await loading;
-  assert.deepEqual(Array.from(next.getState().members, row => row.id), [99]);
+
+test('after deleting the last row of a later page fall back to page one', async () => {
+  const calls = [];
+  const state = team({ removeBusinessMember: async () => {}, fetchBusinessMembers: async input => { calls.push(input.cursor); return input.cursor ? page([]) : page([member(5)]); } });
+  state.setState({ members: [member(1)], cursor: 'last', query: 'user' });
+  assert.equal(await state.getState().remove(1), true);
+  assert.deepEqual(calls, ['last', null]); assert.deepEqual(ids(state), [5]);
+});
+
+test('a mutation finishing after leaving does not start another fetch', async () => {
+  const write = pending(); let reads = 0;
+  const state = team({ updateBusinessMember: () => write.promise, fetchBusinessMembers: async () => { reads++; return page([]); } });
+  const saving = state.getState().update(1, {});
+  state.getState().cancel(); write.resolve(member(1)); await saving;
+  assert.equal(reads, 0);
+});
+
+function apiClient(request) {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(new URL('../src/lib/business-api.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, { exports, URL, URLSearchParams, Error,
+    require: name => name === '@/lib/api' ? { API_BASE_URL: 'http://localhost:8000/api/v1', apiRequest: request, resolveMediaUrl: x => x } : require(name) });
+  return exports;
+}
+
+test('member pagination only copies the cursor into the known authenticated endpoint', async () => {
+  const calls = [];
+  const api = apiClient(async (path, options) => {
+    calls.push({ path, options });
+    return page([], 'https://other.example/api/v1/businesses/me/members/?cursor=opaque-next', 'http://localhost:8000/api/v1/businesses/me/members/?cursor=back');
+  });
+  const controller = new AbortController();
+  const result = await api.fetchBusinessMembers({ cursor: 'older', query: 'عضو خاص', signal: controller.signal });
+  assert.ok(calls[0].path.startsWith('/businesses/me/members/?'));
+  const query = new URL(calls[0].path, 'http://localhost').searchParams;
+  assert.equal(query.get('cursor'), 'older'); assert.equal(query.get('q'), 'عضو خاص'); assert.equal(query.get('page_size'), '20');
+  assert.equal(calls[0].options.signal, controller.signal); assert.equal(calls[0].options.authenticated, true);
+  assert.equal(result.next, 'opaque-next'); assert.equal(result.previous, 'back');
+});
+
+test('member cursors cannot point at a different API path or contain oversized tokens', () => {
+  const api = apiClient(() => {});
+  assert.equal(api.businessMemberCursor(null), null);
+  assert.throws(() => api.businessMemberCursor('http://localhost:8000/api/v1/auth/me/?cursor=bad'));
+  assert.throws(() => api.businessMemberCursor('http://localhost:8000/api/v1/businesses/me/members/?cursor='+'a'.repeat(2049)));
 });

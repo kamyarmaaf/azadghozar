@@ -35,3 +35,8 @@ OTP_CONSOLE_MODE = True
 # Tests must never contact an external mail server.
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 NEWSLETTER_EMAIL_ENABLED = False
+
+# Opt-in only for isolated Cron monitoring browser tests; not a hosting config.
+HOSTING_MODE = os.getenv('TEST_HOSTING_MODE', '0') == '1'
+if HOSTING_MODE:
+    CELERY_ENABLED = False

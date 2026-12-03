@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Loader2, X } from 'lucide-react';
 import { ApiError } from '@/lib/api';
 import { fetchAdminUserDetail, type AdminUser, type AdminUserDetail } from '@/lib/admin-users-api';
@@ -9,6 +9,7 @@ import { roleLabels } from '@/stores/auth';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AdminUserAccessForm } from './AdminUserAccessForm';
 
 type DetailState =
   | { status: 'loading' }
@@ -125,13 +126,16 @@ function UserDetails({ user }: { user: AdminUserDetail }) {
   );
 }
 
-export function AdminUserDetailsDialog({ user, returnFocusTo, onClose }: {
+export function AdminUserDetailsDialog({ user, returnFocusTo, onClose, onUserChanged }: {
   user: AdminUser;
-  returnFocusTo: HTMLButtonElement;
+  returnFocusTo: HTMLElement;
   onClose: () => void;
+  onUserChanged?: (user: AdminUser) => void;
 }) {
   const [state, setState] = useState<DetailState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const syncUser = useCallback((updated: AdminUser) => setState(previous => previous.status === 'ready' ? { status: 'ready', user: { ...previous.user, ...updated } } : previous), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -151,7 +155,7 @@ export function AdminUserDetailsDialog({ user, returnFocusTo, onClose }: {
   }, [user.id, attempt]);
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <DialogContent
         dir="rtl"
         showCloseButton={false}
@@ -164,7 +168,7 @@ export function AdminUserDetailsDialog({ user, returnFocusTo, onClose }: {
         <DialogHeader className="shrink-0 border-b px-5 py-5 text-right sm:px-6 sm:text-right">
           <div className="flex items-center justify-between gap-4">
             <DialogTitle className="leading-7">اطلاعات کاربر</DialogTitle>
-            <DialogClose asChild><Button type="button" variant="ghost" size="icon" className="size-8 shrink-0" aria-label="بستن اطلاعات کاربر"><X className="size-4" /></Button></DialogClose>
+            <DialogClose asChild><Button type="button" disabled={busy} variant="ghost" size="icon" className="size-8 shrink-0" aria-label="بستن اطلاعات کاربر"><X className="size-4" /></Button></DialogClose>
           </div>
           <DialogDescription className="break-words leading-6">{user.display_name} · شناسه {toPersianNumber(user.id)}</DialogDescription>
         </DialogHeader>
@@ -175,11 +179,11 @@ export function AdminUserDetailsDialog({ user, returnFocusTo, onClose }: {
             <p role="alert" className="text-sm leading-7 text-red-700">{state.message}</p>
             <Button type="button" variant="outline" onClick={() => { setState({ status: 'loading' }); setAttempt((value) => value + 1); }}>تلاش مجدد</Button>
           </div>}
-          {state.status === 'ready' && <UserDetails user={state.user} />}
+          {state.status === 'ready' && <><UserDetails user={state.user} /><AdminUserAccessForm userId={state.user.id} onBusyChange={setBusy} onSynced={syncUser} onSaved={updated => { syncUser(updated); setAttempt(value => value + 1); onUserChanged?.(updated); }} /></>}
         </div>
 
         <div className="flex shrink-0 justify-end border-t px-5 py-3 sm:px-6">
-          <DialogClose asChild><Button type="button" variant="outline">بستن</Button></DialogClose>
+          <DialogClose asChild><Button type="button" disabled={busy} variant="outline">بستن</Button></DialogClose>
         </div>
       </DialogContent>
     </Dialog>

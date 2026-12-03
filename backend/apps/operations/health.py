@@ -72,7 +72,8 @@ def database_probe():
 def dependency_checks():
     result = {"database": bool(bounded_probe("database", database_probe, timeout=2))}
     result["cache"] = bool(bounded_probe("cache", cache_probe))
-    result["broker"] = bool(bounded_probe("broker", broker_probe))
+    if settings.CELERY_ENABLED:
+        result["broker"] = bool(bounded_probe("broker", broker_probe))
     return result
 
 
@@ -98,8 +99,11 @@ def recent_backup_available(root, max_age_hours):
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
             age = (now - datetime.fromisoformat(data["created_at"])).total_seconds()
-            if (0 <= age <= max_age_hours * 3600 and data.get("version") == 1
-                    and all((manifest.parent / name).is_file() for name in ("database.dump", "media.tar.gz"))):
+            required = ["database.dump", "media.tar.gz"]
+            if data.get("version") == 2:
+                required.append("private-media.tar.gz")
+            if (0 <= age <= max_age_hours * 3600 and data.get("version") in (1, 2)
+                    and all((manifest.parent / name).is_file() for name in required)):
                 return True
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -109,8 +113,9 @@ def recent_backup_available(root, max_age_hours):
 def operational_checks():
     checks = dependency_checks()
     from config.celery import app
-    checks["worker"] = bool(bounded_probe("worker", lambda: bool(app.control.inspect(timeout=2).ping()), timeout=3)) if checks["broker"] else False
-    checks["queue_within_limit"] = bool(bounded_probe("queue", queue_probe)) if checks["broker"] else False
+    if settings.CELERY_ENABLED:
+        checks["worker"] = bool(bounded_probe("worker", lambda: bool(app.control.inspect(timeout=2).ping()), timeout=3)) if checks["broker"] else False
+        checks["queue_within_limit"] = bool(bounded_probe("queue", queue_probe)) if checks["broker"] else False
     disk = shutil.disk_usage(settings.BASE_DIR)
     checks["disk_space"] = disk.free / disk.total >= settings.OPS_DISK_MIN_FREE_FRACTION
     try:

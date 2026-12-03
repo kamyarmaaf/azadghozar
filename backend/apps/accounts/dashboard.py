@@ -12,8 +12,11 @@ from rest_framework.views import APIView
 
 from apps.accounts.models import RoleChangeRequest, User
 from apps.businesses.models import BusinessMembership, BusinessProfile
+from apps.catalog.access import managed_listing_q
 from apps.catalog.models import ListingFavorite, VehicleListing
 from apps.service_requests.models import ServiceRequest
+from apps.operations.models import AdminAuditEvent
+from apps.operations.reports import today_activity, audit_item
 
 
 OPEN_SERVICE_STATUSES = (
@@ -93,7 +96,9 @@ class DashboardSummaryView(APIView):
             return Response(payload)
 
         if role == User.Role.SELLER:
-            metrics = _listing_metrics(VehicleListing.objects.filter(owner=user))
+            metrics = _listing_metrics(
+                VehicleListing.objects.filter(managed_listing_q(user))
+            )
             requests = ServiceRequest.objects.filter(requester=user)
             metrics.update(
                 service_request_count=requests.count(),
@@ -112,7 +117,9 @@ class DashboardSummaryView(APIView):
                     VehicleListing.objects.none()
                 )
                 return Response(payload)
-            metrics = _listing_metrics(business.listings.all())
+            metrics = _listing_metrics(
+                business.listings.filter(managed_listing_q(user))
+            )
             metrics["member_count"] = business.memberships.filter(
                 status=BusinessMembership.Status.ACTIVE
             ).count()
@@ -196,7 +203,9 @@ class DashboardSummaryView(APIView):
                 **listing_counts,
                 **pending_businesses,
                 **open_requests,
+                **today_activity(),
             }
+            payload['recent_admin_actions'] = [audit_item(event) for event in AdminAuditEvent.objects.all()[:4]]
             return Response(payload)
 
         if role in (User.Role.ORG, User.Role.FREE_ZONE_SUPERVISOR):

@@ -15,21 +15,72 @@ function load(path, mocks = {}, globals = {}) {
 }
 function deferred() { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; }
 class ApiError extends Error { constructor(message, status) { super(message); this.status=status; } }
-function harness(backend = {}, globals = {}) {
+function harness(backend = {}, globals = {}, phone = {}) {
   let version = 1, token = 'refresh';
+  const notices = [];
   const api = { ApiError, getAuthSessionVersion: () => version, getRefreshToken: () => token, REFRESH_TOKEN_KEY: 'azadgozar-refresh-token' };
   const noop = { getState: () => ({ reset() {} }) };
-  const module = load('../src/stores/auth.ts', {
+  const loadedModule = load('../src/stores/auth.ts', {
     '@/lib/api': api,
-    '@/lib/account-api': { clearSession: () => { version++; token=null; }, ...backend },
+    '@/lib/account-api': { clearSession: () => { version++; token=null; }, revokeSession: async () => {}, ...backend },
+    '@/lib/phone-change-api': phone,
     '@/stores/favorites': { useFavorites: noop }, '@/stores/notifications': { useNotifications: noop },
     'zustand/middleware': { persist: (initializer) => initializer },
+    'sonner': { toast: { error: (...args) => notices.push(args) } },
   }, globals);
-  const auth = module.useAuth;
+  const auth = loadedModule.useAuth;
   auth.setState({ currentUser: { id: 1, role: 'buyer' }, isAuthenticated: true });
-  return { auth, subscribe: module.subscribeAuthSessionChanges, getToken: () => token, externalTokens(value) { version++; token=value; },
+  return { auth, notices, subscribe: loadedModule.subscribeAuthSessionChanges, getToken: () => token, version: () => version, externalTokens(value) { version++; token=value; },
     switchAccount() { version++; token='second-refresh'; auth.setState({ currentUser: { id: 2 }, isAuthenticated: true }); } };
 }
+
+test('phone change waits for profile writes and rotates its own session after the queue guard', async () => {
+  const profile = deferred(), phone = deferred(), oldRead = deferred(); let sent = false, env;
+  env = harness({ updateCurrentUserProfile: () => profile.promise, fetchCurrentUser: () => oldRead.promise }, {}, {
+    verifyPhoneChangeCode: () => { sent = true; return phone.promise; },
+    acceptPhoneChangeSession: (result, version, userId) => { assert.equal(version, env.version()); assert.equal(userId, 1); env.externalTokens('rotated-phone-session'); return result; },
+  });
+  const reading = env.auth.getState().refreshSession();
+  const writing = env.auth.getState().updateProfile({ firstName: 'Saved' });
+  const changing = env.auth.getState().confirmPhoneChange('synthetic-request', '123456');
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(sent, false);
+  profile.resolve({ id: 1, role: 'buyer', firstName: 'Saved' }); await writing;
+  await new Promise(resolve => setImmediate(resolve)); assert.equal(sent, true);
+  phone.resolve({ id: 1, role: 'buyer', firstName: 'Saved', phoneNumber: '+989159876543' });
+  await changing;
+  oldRead.resolve({ id: 1, phoneNumber: '+989121111111' }); await reading;
+  assert.equal(env.auth.getState().currentUser.phoneNumber, '+989159876543');
+  assert.equal(env.auth.getState().currentUser.firstName, 'Saved');
+  assert.equal(env.auth.getState().isAuthenticated, true); assert.equal(env.getToken(), 'rotated-phone-session');
+});
+
+test('a delayed phone confirmation cannot apply credentials to the next account', async () => {
+  const pending = deferred(); let applied = false;
+  const env = harness({}, {}, { verifyPhoneChangeCode: () => pending.promise, acceptPhoneChangeSession: () => { applied = true; } });
+  const changing = env.auth.getState().confirmPhoneChange('synthetic-request', '123456');
+  await new Promise(resolve => setImmediate(resolve)); env.switchAccount();
+  pending.resolve({ id: 1, phoneNumber: '+989159876543' });
+  await assert.rejects(changing, error => error.status === 409);
+  assert.equal(applied, false); assert.equal(env.auth.getState().currentUser.id, 2);
+  assert.equal(env.getToken(), 'second-refresh');
+});
+
+test('an old phone mutation finishing after a storage switch cannot discard the new identity refresh', async () => {
+  const window = storageWindow(), phone = deferred(), identity = deferred();
+  const env = harness({ fetchCurrentUser: () => identity.promise }, { window }, { verifyPhoneChangeCode: () => phone.promise, acceptPhoneChangeSession: () => { throw new Error('Old session must not be applied'); } });
+  const stop = env.subscribe();
+  const changing = env.auth.getState().confirmPhoneChange('synthetic-request', '123456');
+  await new Promise(resolve => setImmediate(resolve));
+  env.externalTokens('second-refresh');
+  window.listeners.get('storage')({ key: 'azadgozar-refresh-token', storageArea: window.localStorage });
+  assert.equal(env.auth.getState().currentUser, null);
+  phone.reject(new ApiError('Old request cancelled', 409));
+  await assert.rejects(changing, error => error.status === 409);
+  identity.resolve({ id: 2, role: 'buyer' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.auth.getState().currentUser.id, 2); assert.equal(env.getToken(), 'second-refresh');
+  stop();
+});
 test('delayed session refresh cannot restore a logged-out account', async () => {
   const pending = deferred(); const { auth } = harness({ fetchCurrentUser: () => pending.promise });
   const request = auth.getState().refreshSession(); auth.getState().logout();
@@ -191,4 +242,64 @@ test('a delayed session reload cannot overwrite newly saved profile information'
   await auth.getState().updateProfile({ firstName: 'New name' });
   pending.resolve({ id: 1, firstName: 'Old name' }); await reload;
   assert.equal(auth.getState().currentUser.firstName, 'New name');
+});
+
+test('logout clears local identity immediately and revokes the captured server session', async () => {
+  const pending = deferred(), calls = [];
+  const { auth, getToken } = harness({ revokeSession: (refresh) => { calls.push(refresh); return pending.promise; } });
+  auth.getState().logout();
+  assert.equal(auth.getState().currentUser, null);
+  assert.equal(auth.getState().isAuthenticated, false);
+  assert.equal(getToken(), null);
+  assert.deepEqual(calls, ['refresh']);
+  pending.resolve();
+  await Promise.resolve();
+});
+
+test('an old logout response or error cannot clear or notify over the next account', async () => {
+  const pending = deferred();
+  const { auth, switchAccount, notices, getToken } = harness({ revokeSession: () => pending.promise });
+  auth.getState().logout();
+  switchAccount();
+  pending.reject(new Error('old logout failed'));
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(auth.getState().currentUser.id, 2);
+  assert.equal(getToken(), 'second-refresh');
+  assert.equal(notices.length, 0);
+});
+
+test('server logout failure offers retry without restoring locally cleared credentials', async () => {
+  let calls = 0;
+  const { auth, notices, getToken } = harness({ revokeSession: async () => {
+    if (++calls === 1) throw new Error('network failure');
+  } });
+  auth.getState().logout();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(getToken(), null);
+  assert.equal(notices.length, 1);
+  notices[0][1].action.onClick();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(calls, 2);
+  assert.equal(auth.getState().currentUser, null);
+});
+
+test('registration completion accepts its freshly issued session', async () => {
+  let state;
+  state = harness({ completeSignup: async () => {
+    state.externalTokens('completed-registration-refresh');
+    return { user: { id: 1, firstName: 'Completed' }, sessionVersion: state.version() };
+  } });
+  await state.auth.getState().finishRegistration({});
+  assert.equal(state.auth.getState().currentUser.firstName, 'Completed');
+  assert.equal(state.getToken(), 'completed-registration-refresh');
+});
+
+test('late registration completion cannot replace a subsequent login', async () => {
+  const pending = deferred();
+  const { auth, switchAccount } = harness({ completeSignup: () => pending.promise });
+  const result = auth.getState().finishRegistration({});
+  switchAccount();
+  pending.resolve({ user: { id: 1 }, sessionVersion: 1 });
+  await assert.rejects(result, error => error.status === 409);
+  assert.equal(auth.getState().currentUser.id, 2);
 });

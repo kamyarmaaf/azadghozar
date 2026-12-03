@@ -1,5 +1,5 @@
 from django.db.models import F, Q
-from django.utils import timezone
+from .publication import public_content_q
 from uuid import UUID
 from rest_framework import generics, mixins, viewsets
 from rest_framework.decorators import action
@@ -217,10 +217,7 @@ class EducationalVideoViewSet(
         return EducationalVideoSummarySerializer if self.uses_summary() else EducationalVideoSerializer
 
     def get_queryset(self):
-        queryset = EducationalVideo.objects.filter(
-            is_published=True,
-            published_at__lte=timezone.now(),
-        )
+        queryset = EducationalVideo.objects.filter(public_content_q())
         category = self.request.query_params.get("category", "").strip()
         query = self.request.query_params.get("q", "").strip()
         if category:
@@ -262,7 +259,7 @@ class FrequentlyAskedQuestionViewSet(
     pagination_class = FrequentlyAskedQuestionPagination
 
     def get_queryset(self):
-        queryset = FrequentlyAskedQuestion.objects.filter(is_published=True)
+        queryset = FrequentlyAskedQuestion.objects.filter(public_content_q())
         category = self.request.query_params.get("category", "").strip()
         query = self.request.query_params.get("q", "").strip()
         if category:
@@ -300,10 +297,7 @@ class ArticleViewSet(
         return ArticleSummarySerializer if self.uses_summary() else ArticleSerializer
 
     def get_queryset(self):
-        queryset = Article.objects.filter(
-            is_published=True,
-            published_at__lte=timezone.now(),
-        )
+        queryset = Article.objects.filter(public_content_q())
         category = self.request.query_params.get("category", "").strip()
         query = self.request.query_params.get("q", "").strip()
         if category:

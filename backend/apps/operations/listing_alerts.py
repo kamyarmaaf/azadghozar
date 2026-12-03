@@ -149,6 +149,9 @@ def deliver_listing_alerts(publication_id):
 
 
 def enqueue_publication(publication_id):
+    from django.conf import settings
+    if not settings.CELERY_ENABLED:
+        return
     try:
         with deliver_listing_alerts.app.connection_for_write(connect_timeout=1) as connection:
             deliver_listing_alerts.app.send_task(deliver_listing_alerts.name, args=[publication_id], queue='listing_alerts', connection=connection, retry=False)
